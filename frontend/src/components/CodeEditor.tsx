@@ -97,7 +97,7 @@ const CodeEditor: React.FC = () => {
       showPopup("success", "Code saved successfully!");
     } 
     else if (res.status === 304) {
-      showPopup("info", "No changes — Code is the same.");
+      showPopup("info", "Already saved — no new changes.");
     } 
     else if (res.status === 404) {
       showPopup("error", "Room not found.");

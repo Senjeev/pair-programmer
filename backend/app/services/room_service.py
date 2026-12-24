@@ -1,17 +1,23 @@
+import asyncio
 import json
 import logging
+from typing import List
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.mutable import MutableDict
+from app.core.database import SessionLocal
 from app.models.room import Room
 
 logger = logging.getLogger(__name__)
+
+AUTOSAVE_INTERVAL_SECONDS = 5
 
 class RoomService:
 
     @staticmethod
     def join_room(db: Session, room_id: str, username: str):
-        room = db.query(Room).filter(Room.id == room_id).first()
+        # Lock the row: the member list is read, changed and written back.
+        room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
 
         if not room:
 
@@ -38,36 +44,85 @@ class RoomService:
         db.refresh(room)
         return room
 
-    @staticmethod
-    def mark_user_offline(db: Session, room_id: str, username: str):
-        if not username: 
-            return
+    # The methods below open a short session per call. A WebSocket stays open for
+    # hours, so it must not hold a session: that pins a pooled connection and keeps
+    # serving (and writing back) an outdated copy of the room.
 
-        try:
-            room = db.query(Room).filter(Room.id == room_id).first()
-            if not room: 
+    @staticmethod
+    def mark_user_online(room_id: str, username: str) -> str:
+        """Add or update the member, creating the room if needed. Returns its saved code."""
+        with SessionLocal() as db:
+            room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
+            if not room:
+                room = Room(id=room_id, code="", users=[], limit=5)
+                db.add(room)
+
+            users = [dict(u) for u in room.users or []]
+            existing = next((u for u in users if u.get("username") == username), None)
+            if existing:
+                existing["online"] = True
+            else:
+                users.append({"username": username, "online": True})
+            room.users = users
+            code = room.code or ""
+            db.commit()
+            return code
+
+    @staticmethod
+    def mark_user_offline(room_id: str, username: str):
+        with SessionLocal() as db:
+            room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
+            if not room:
                 return
 
-            users = room.users or []
-            updated = False
+            users = [dict(u) for u in room.users or []]
+            for u in users:
+                if u.get("username") == username:
+                    u["online"] = False
+                    u["typing"] = False
+            room.users = users
+            db.commit()
 
-            for i, u in enumerate(users):
-                if not isinstance(u, MutableDict):
-                    users[i] = MutableDict(u)
-                
-                if users[i].get("username") == username and users[i].get("online"):
-                    users[i]["online"] = False
-                    users[i]["typing"] = False
-                    updated = True
+    @staticmethod
+    def get_usernames(room_id: str) -> List[str]:
+        with SessionLocal() as db:
+            room = db.query(Room).filter(Room.id == room_id).first()
+            return [u["username"] for u in (room.users or [])] if room else []
 
-            if updated:
-                room.users = users 
-                db.add(room)
-                db.commit()
-                db.refresh(room)                
-        except Exception:
-            logger.exception(f"Error marking user {username} offline")
-            db.rollback()
+    @staticmethod
+    def write_code(room_id: str, code: str):
+        with SessionLocal() as db:
+            db.query(Room).filter(Room.id == room_id).update({Room.code: code})
+            db.commit()
+
+    @staticmethod
+    async def save_live_code(room_id: str, manager):
+        """Persist a room's in-memory code if it changed. Kept for retry on failure."""
+        async with manager.db_lock(room_id):
+            if room_id in manager.unsaved:
+                code = manager.get_code(room_id)
+                # Cleared first, so an edit arriving mid-save marks the room again.
+                manager.unsaved.discard(room_id)
+                try:
+                    await asyncio.to_thread(RoomService.write_code, room_id, code)
+                except asyncio.CancelledError:
+                    manager.unsaved.add(room_id)
+                    raise
+                except Exception:
+                    manager.unsaved.add(room_id)
+                    logger.exception("Failed to save live code, will retry")
+        manager.discard_if_idle(room_id)
+
+    @staticmethod
+    async def save_all_live_code(manager):
+        for room_id in list(manager.unsaved):
+            await RoomService.save_live_code(room_id, manager)
+
+    @staticmethod
+    async def autosave_loop(manager):
+        while True:
+            await asyncio.sleep(AUTOSAVE_INTERVAL_SECONDS)
+            await RoomService.save_all_live_code(manager)
 
     @staticmethod
     def active_user_objs(manager, room_id: str):
@@ -87,19 +142,18 @@ class RoomService:
             return []
 
     @staticmethod
-    async def send_user_list(room_id: str, db: Session, manager):
+    async def send_user_list(room_id: str, manager):
         try:
+            async with manager.db_lock(room_id):
+                usernames = await asyncio.to_thread(RoomService.get_usernames, room_id)
 
+            # Read after the database call, so the list we send is current.
             active_users = RoomService.active_user_objs(manager, room_id)
             active_names = {u["username"] for u in active_users}
 
-            room = db.query(Room).filter(Room.id == room_id).first()
-            db_users = list(room.users or []) if room else []
-
             offline_users = []
-            for u in db_users:
-                uname = u.get("username")
-                if uname and uname not in active_names:
+            for uname in usernames:
+                if uname not in active_names:
                     offline_users.append({
                         "username": uname,
                         "online": False,

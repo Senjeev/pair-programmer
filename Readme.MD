@@ -117,8 +117,8 @@ backend/
 
 | Action | In-Memory | Database |
 | :--- | :--- | :--- |
-| **User types** | Code stored in manager | Not saved instantly |
-| **User disconnects** | Manager removes user | Saves code & marks user offline |
+| **User types** | Code stored in manager | Autosaved every 5 seconds |
+| **User disconnects** | Manager removes user | Saves unsaved code & marks user offline |
 | **New user joins** | Latest in-memory code is served | Falls back to DB if needed |
 
 This ensures:
@@ -228,7 +228,6 @@ This ensures:
 * Split single table into multiple tables or schemas per customer/room.
 * Use relational links between users, rooms, and code history for better tracking.
 * Easier to manage large-scale data and maintain audit logs.
-* Periodic background saves to DB to prevent data loss.
 * Integrate with code history and multi-user edits.
 
 ### 4. Advanced Autocomplete
