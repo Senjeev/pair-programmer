@@ -90,6 +90,11 @@ class RoomService:
             return [u["username"] for u in (room.users or [])] if room else []
 
     @staticmethod
+    def clean_code(code: str) -> str:
+        """Drop NULs (PostgreSQL rejects them) and replace lone surrogates (not valid UTF-8)."""
+        return code.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+    @staticmethod
     def write_code(room_id: str, code: str):
         with SessionLocal() as db:
             db.query(Room).filter(Room.id == room_id).update({Room.code: code})

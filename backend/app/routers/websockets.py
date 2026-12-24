@@ -56,7 +56,7 @@ async def websocket_endpoint(
                 if msg_type == "CODE_UPDATE":
                     code = data.get("code", "")
                     if isinstance(code, str):  # this gets saved to a text column
-                        await manager.broadcast_code(room_id, code, websocket)
+                        await manager.broadcast_code(room_id, RoomService.clean_code(code), websocket)
 
                 elif msg_type == "TYPING_UPDATE":
                     await manager.broadcast_typing(room_id, websocket, data.get("typing", False))

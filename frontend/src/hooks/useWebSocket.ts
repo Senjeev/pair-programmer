@@ -87,5 +87,10 @@ export function useWebSocket(
     }
   }, []);
 
-  return { sendCode, sendTyping, close };
+  const isOpen = useCallback(
+    () => wsRef.current?.readyState === WebSocket.OPEN,
+    []
+  );
+
+  return { sendCode, sendTyping, close, isOpen };
 }

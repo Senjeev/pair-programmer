@@ -47,12 +47,20 @@ def eventually(check, timeout=8):
         time.sleep(0.05)
 
 
+def leave(ws, room_id, username):
+    """Close and wait for the server to finish: TestClient cancels it on exit."""
+    ws.close()
+    eventually(lambda: stored(room_id)[1].get(username) is False)
+
+
 def test_code_is_saved_when_last_user_leaves(client, room_id):
     create(client, room_id, "ann")
     with client.websocket_connect(f"/ws/{room_id}/ann") as ws:
         ws.receive_json()
         ws.send_json({"type": "CODE_UPDATE", "code": "unsaved work"})
-    eventually(lambda: stored(room_id)[0] == "unsaved work")
+        ws.close()
+        # Shorter than the autosave interval, so only leaving can have saved it.
+        eventually(lambda: stored(room_id)[0] == "unsaved work", timeout=3)
 
     with client.websocket_connect(f"/ws/{room_id}/ann") as ws:
         assert ws.receive_json()["code"] == "unsaved work"
@@ -77,7 +85,7 @@ def test_cleared_editor_is_saved_and_sent_to_joiners(client, room_id):
         ws.receive_json()  # the reply proves the edit was processed
         with client.websocket_connect(f"/ws/{room_id}/ben") as late:
             assert late.receive_json() == {"type": "CODE_UPDATE", "code": "", "sender": "System"}
-    eventually(lambda: stored(room_id)[0] == "")
+        eventually(lambda: stored(room_id)[0] == "")
 
 
 def test_members_survive_when_the_first_user_leaves_last(client, room_id):
@@ -87,8 +95,8 @@ def test_members_survive_when_the_first_user_leaves_last(client, room_id):
         join(client, room_id, "ben")
         with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
             ben.receive_json()
-        eventually(lambda: stored(room_id)[1].get("ben") is False)
-    eventually(lambda: stored(room_id)[1].get("ann") is False)
+            leave(ben, room_id, "ben")
+        leave(ann, room_id, "ann")
     assert stored(room_id)[1] == {"ann": False, "ben": False}
 
 
@@ -116,3 +124,24 @@ def test_queued_edits_survive_a_failed_send(client, room_id, monkeypatch):
         ws.send_json({"type": "CODE_UPDATE", "code": "last words"})
         # Checked before closing: TestClient cancels the handler on exit.
         eventually(lambda: stored(room_id)[0] == "last words")
+
+
+# NUL cannot be stored by PostgreSQL; half an emoji pair cannot be sent or stored.
+@pytest.mark.parametrize("bad, cleaned", [("a\x00b", "ab"), ("a\ud800b", "a?b")])
+def test_unstorable_characters_do_not_break_the_room(client, room_id, bad, cleaned):
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        ann.receive_json()
+        ann.send_json({"type": "CODE_UPDATE", "code": bad})
+        ann.send_json({"type": "USER_UPDATE"})
+        ann.receive_json()  # the reply proves the edit was processed
+        with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+            assert ben.receive_json()["code"] == cleaned
+        eventually(lambda: stored(room_id)[0] == cleaned)
+
+
+def test_manual_save_accepts_nul(client, room_id):
+    create(client, room_id, "ann")
+    payload = {"roomId": room_id, "username": "ann", "code": "a\x00b"}
+    assert client.post("/rooms/save", json=payload).status_code == 200
+    assert stored(room_id)[0] == "ab"
