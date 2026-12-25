@@ -35,4 +35,5 @@ jobs:
       - name: Trigger Render Deploy
         # Only run this step if we are on the main branch
         if: github.ref == 'refs/heads/main'
-        run: curl "${{ secrets.RENDER_DEPLOY_HOOK }}"
+        # Without --fail, a refused deploy would still show as green.
+        run: curl --fail --silent --show-error --max-time 60 "${{ secrets.RENDER_DEPLOY_HOOK }}"
