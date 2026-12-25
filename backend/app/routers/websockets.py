@@ -1,13 +1,10 @@
+import asyncio
 import json
 import logging
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
-from sqlalchemy.orm import Session
-from sqlalchemy.ext.mutable import MutableDict
+from fastapi import APIRouter, WebSocket, Depends
 
-from app.core.database import get_db
 from app.services.websocket_manager import ConnectionManager, get_manager
 from app.services.room_service import RoomService
-from app.models.room import Room
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -17,7 +14,6 @@ async def websocket_endpoint(
     websocket: WebSocket, 
     room_id: str, 
     username: str, 
-    db: Session = Depends(get_db),
     manager: ConnectionManager = Depends(get_manager) 
 ):
     try:
@@ -29,63 +25,56 @@ async def websocket_endpoint(
 
     try:
 
-        room = db.query(Room).filter(Room.id == room_id).first()
-        if not room:
-            room = Room(id=room_id, users=[MutableDict({"username": username, "online": True})], limit=5)
-            db.add(room)
-            db.commit()
-        else:
-            users = room.users or []
-            existing = next((u for u in users if u.get("username") == username), None)
-            if existing:
-                existing["online"] = True
-            else:
-                users.append(MutableDict({"username": username, "online": True}))
-                room.users = users
-            db.commit()
+        async with manager.db_lock(room_id):
+            saved_code = await asyncio.to_thread(
+                RoomService.mark_user_online, room_id, username
+            )
 
-        latest_code = manager.get_code(room_id)
-        if latest_code:
+        # The live copy wins even when empty: someone may have cleared the editor.
+        live_code = manager.get_code(room_id)
+        code = saved_code if live_code is None else live_code
+        if code or live_code is not None:
             await websocket.send_json({
-                "type": "CODE_UPDATE", 
-                "code": latest_code, 
-                "sender": "System"
-            })
-        elif room.code:
-            await websocket.send_json({
-                "type": "CODE_UPDATE", 
-                "code": room.code, 
+                "type": "CODE_UPDATE",
+                "code": code,
                 "sender": "System"
             })
 
-        await RoomService.send_user_list(room_id, db, manager)
+        await RoomService.send_user_list(room_id, manager)
 
         # 4. Message Loop
         while True:
             try:
-                raw = await websocket.receive_text()
-                data = json.loads(raw)
+                # Not receive_text(): that stops reading after a failed send, which
+                # would drop edits a leaving client had already sent.
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                data = json.loads(message["text"])
                 msg_type = data.get("type")
 
                 if msg_type == "CODE_UPDATE":
                     code = data.get("code", "")
-                    await manager.broadcast_code(room_id, code, websocket)
+                    if isinstance(code, str):  # this gets saved to a text column
+                        await manager.broadcast_code(room_id, RoomService.clean_code(code), websocket)
 
                 elif msg_type == "TYPING_UPDATE":
                     await manager.broadcast_typing(room_id, websocket, data.get("typing", False))
-                    await RoomService.send_user_list(room_id, db, manager)
+                    await RoomService.send_user_list(room_id, manager)
                 
                 elif msg_type == "USER_UPDATE":
-                     await RoomService.send_user_list(room_id, db, manager)
+                     await RoomService.send_user_list(room_id, manager)
 
-            except WebSocketDisconnect:
-                break
             except Exception:
                 logger.exception(f"Error in websocket loop for {username}")
                 break
 
     finally:
         await manager.disconnect(room_id, websocket)
-        RoomService.mark_user_offline(db, room_id, username)
-        await RoomService.send_user_list(room_id, db, manager)
-        db.close()
+        await RoomService.save_live_code(room_id, manager)
+        try:
+            async with manager.db_lock(room_id):
+                await asyncio.to_thread(RoomService.mark_user_offline, room_id, username)
+        except Exception:
+            logger.exception(f"Error marking user {username} offline")
+        await RoomService.send_user_list(room_id, manager)

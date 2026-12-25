@@ -1,4 +1,5 @@
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Set
+from weakref import WeakValueDictionary
 from fastapi import WebSocket
 import asyncio
 import json
@@ -11,9 +12,14 @@ class ConnectionManager:
         self.active_connections: Dict[str, List[Dict[str, Any]]] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
         self.latest_code: Dict[str, str] = {}
+        # Rooms whose latest_code has not been written to the database yet.
+        self.unsaved: Set[str] = set()
+        # Weak values: a lock lives exactly as long as someone holds or awaits it.
+        self._db_locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
 
     def set_code(self, room_id: str, code: str):
         self.latest_code[room_id] = code
+        self.unsaved.add(room_id)
 
     def get_code(self, room_id: str) -> Optional[str]:
         return self.latest_code.get(room_id)
@@ -22,6 +28,18 @@ class ConnectionManager:
         if room_id not in self._locks:
             self._locks[room_id] = asyncio.Lock()
         return self._locks[room_id]
+
+    def db_lock(self, room_id: str) -> asyncio.Lock:
+        """Runs a room's database work one step at a time, in order."""
+        lock = self._db_locks.get(room_id)
+        if lock is None:
+            lock = self._db_locks[room_id] = asyncio.Lock()
+        return lock
+
+    def discard_if_idle(self, room_id: str):
+        """Forget a room's code once nobody is connected and it is saved."""
+        if room_id not in self.active_connections and room_id not in self.unsaved:
+            self.latest_code.pop(room_id, None)
 
     async def connect(self, room_id: str, websocket: WebSocket, username: str):
         try:
@@ -53,7 +71,6 @@ class ConnectionManager:
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
                     self._locks.pop(room_id, None)
-                    self.latest_code.pop(room_id, None)
         except Exception:
             logger.exception("Error during websocket disconnect")
 
@@ -70,7 +87,7 @@ class ConnectionManager:
             return False
 
     async def broadcast_code(self, room_id: str, code: str, sender_socket: WebSocket):
-        self.latest_code[room_id] = code
+        self.set_code(room_id, code)
         try:
             async with self._get_lock(room_id):
                 if room_id not in self.active_connections:
@@ -120,7 +137,6 @@ class ConnectionManager:
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
                     self._locks.pop(room_id, None)
-                    self.latest_code.pop(room_id, None)
         except Exception:
             logger.exception("Failed to remove dead sockets")
 

@@ -36,7 +36,7 @@ const CodeEditor: React.FC = () => {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // websocket handlers update redux
-  const { sendCode, sendTyping, close } = useWebSocket(roomId, username, {
+  const { sendCode, sendTyping, close, isOpen } = useWebSocket(roomId, username, {
     onCode: (newCode) => dispatch(setCode(newCode)),
     onUsers: (newUsers) =>dispatch(setUsers({ users: newUsers, limit: roomLimit})) 
 
@@ -97,7 +97,7 @@ const CodeEditor: React.FC = () => {
       showPopup("success", "Code saved successfully!");
     } 
     else if (res.status === 304) {
-      showPopup("info", "No changes — Code is the same.");
+      showPopup("info", "Already saved — no new changes.");
     } 
     else if (res.status === 404) {
       showPopup("error", "Room not found.");
@@ -244,9 +244,14 @@ const handleEditLimitSubmit = async (value: string) => {
         {confirmOpen && (
           <ConfirmModal
             title="Disconnect?"
-            message={`Are you sure you want to disconnect from room "${roomId}"?`}
-            onConfirm={async() => {
-              await saveCode();
+            message={
+              isOpen()
+                ? `Are you sure you want to disconnect from room "${roomId}"?`
+                : "Connection lost. Edits made since then were not saved. Copy anything you need before disconnecting."
+            }
+            onConfirm={() => {
+              // No save here: the server saves when we leave, and after a dropped
+              // connection our copy may be older than what others have written.
               dispatch(resetAll());
               setConfirmOpen(false);
             }}

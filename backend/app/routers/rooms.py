@@ -77,10 +77,11 @@ def save_code(payload: SaveRequest, db: Session = Depends(get_db)):
         if not room:
             raise HTTPException(404, "Room not found")
         
-        if (room.code or "").strip() == payload.code.strip():
+        code = RoomService.clean_code(payload.code)
+        if (room.code or "").strip() == code.strip():
             raise HTTPException(304, "No changes")
 
-        room.code = payload.code
+        room.code = code
         room.name = payload.username
         db.commit()
         return {"message": "Code saved successfully"}
