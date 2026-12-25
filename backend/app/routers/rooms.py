@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.models.room import Room
 from app.schemas.schemas import CreateRoomResponse, RoomResponse, SaveRequest
 from app.services.room_service import RoomService
+from app.services.websocket_manager import ConnectionManager, get_manager
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -43,11 +44,12 @@ def get_room(
     room_id: str,
     username: str = Query(...),
     x_room_key: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    manager: ConnectionManager = Depends(get_manager)
 ):
     try:
         RoomService.require_access(db, room_id, x_room_key)
-        room = RoomService.join_room(db, room_id, username)
+        room = RoomService.join_room(db, room_id, username, manager)
 
         return RoomResponse(
             roomId=room.id,
