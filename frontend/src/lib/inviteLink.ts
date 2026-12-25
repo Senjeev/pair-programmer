@@ -1,7 +1,5 @@
 // Invite links: /rooms/<id>#key=<key>. The key is in the fragment so it never reaches a server URL log.
 
-export const INVALID_LINK = "This invite link isn't valid";
-
 export interface Invite {
   roomId: string;
   key: string | null; // null for old rooms
@@ -39,11 +37,4 @@ export function parseInvite(text: string): Invite | null {
 
 export function roomKeyHeader(key: string | null): Record<string, string> {
   return key ? { "X-Room-Key": key } : {};
-}
-
-export function joinErrorMessage(status: number): string {
-  if (status === 404) return INVALID_LINK;
-  if (status === 403) return "Room is full";
-  if (status === 409) return "User with this name already exists";
-  return "Server error";
 }

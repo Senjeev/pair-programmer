@@ -39,40 +39,46 @@ describe("findChange", () => {
 // Positions are plain offsets here. Real cursor behaviour is checked in a browser.
 const fakeEditor = (initial: string, eol = "\n") => {
   let value = initial;
-  const executeEdits = jest.fn((_source: string, edits: any[]) => {
+  const pushEditOperations = jest.fn((_before: any, edits: any[]) => {
     const { range, text } = edits[0];
     value = value.slice(0, range.startLineNumber) + text.replace(/\r?\n/g, eol) + value.slice(range.endLineNumber);
-    return true;
   });
-  const editor = {
-    getModel: () => ({ getValue: () => value, getEOL: () => eol, getPositionAt: (o: number) => ({ lineNumber: o, column: 1 }) }),
-    pushUndoStop: jest.fn(),
-    executeEdits,
+  const model = {
+    getValue: () => value,
+    getEOL: () => eol,
+    getPositionAt: (o: number) => ({ lineNumber: o, column: 1 }),
+    pushStackElement: jest.fn(),
+    pushEditOperations,
   };
-  return { editor, executeEdits };
+  return { editor: { getModel: () => model, getSelections: () => null }, pushEditOperations };
 };
 
 describe("applyRemoteChange", () => {
-  test("edits only what changed and returns the new text", () => {
-    const { editor, executeEdits } = fakeEditor("a = 1\nb = 2\n");
-    expect(applyRemoteChange(editor, "a = 1\nb = 20\n")).toBe("a = 1\nb = 20\n");
-    expect(executeEdits).toHaveBeenCalledTimes(1);
-    expect(executeEdits.mock.calls[0][1][0].text).toBe("0");
+  test("edits only what changed and says which lines", () => {
+    const { editor, pushEditOperations } = fakeEditor("a = 1\nb = 2\n");
+    expect(applyRemoteChange(editor, "a = 1\nb = 20\n")).toEqual({ text: "a = 1\nb = 20\n", lines: [2, 2] });
+    expect(pushEditOperations).toHaveBeenCalledTimes(1);
+    expect(pushEditOperations.mock.calls[0][1][0].text).toBe("0");
   });
 
   test("does nothing when the text is the same", () => {
-    const { editor, executeEdits } = fakeEditor("a\n");
-    expect(applyRemoteChange(editor, "a\n")).toBe("a\n");
-    expect(executeEdits).not.toHaveBeenCalled();
+    const { editor, pushEditOperations } = fakeEditor("a\n");
+    expect(applyRemoteChange(editor, "a\n")).toEqual({ text: "a\n", lines: null });
+    expect(pushEditOperations).not.toHaveBeenCalled();
   });
 
   test("line endings alone are not a change", () => {
-    const { editor, executeEdits } = fakeEditor("a\nb\n");
-    expect(applyRemoteChange(editor, "a\r\nb\r\n")).toBe("a\nb\n");
-    expect(executeEdits).not.toHaveBeenCalled();
+    const { editor, pushEditOperations } = fakeEditor("a\nb\n");
+    expect(applyRemoteChange(editor, "a\r\nb\r\n")).toEqual({ text: "a\nb\n", lines: null });
+    expect(pushEditOperations).not.toHaveBeenCalled();
 
     const windows = fakeEditor("a\r\nb", "\r\n");
-    expect(applyRemoteChange(windows.editor, "a\nbc")).toBe("a\r\nbc");
-    expect(windows.executeEdits.mock.calls[0][1][0].text).toBe("c");
+    expect(applyRemoteChange(windows.editor, "a\nbc")).toEqual({ text: "a\r\nbc", lines: [2, 2] });
+    expect(windows.pushEditOperations.mock.calls[0][1][0].text).toBe("c");
+  });
+
+  test("no editor yet", () => {
+    expect(applyRemoteChange(null, "a")).toBeNull();
+    expect(applyRemoteChange({ getModel: () => null }, "a")).toBeNull();
   });
 });

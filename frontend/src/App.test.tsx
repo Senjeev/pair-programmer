@@ -1,9 +1,132 @@
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import App from './App';
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import App from "./App";
+import { store } from "./store/store";
+import { resetAll } from "./store/editorSlice";
 
-test('renders learn react link', () => {
-  render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+// The room needs a real browser. These tests stop at its door.
+jest.mock("./room/Workspace", () => ({ Workspace: () => <p>inside the room</p> }));
+
+const KEY = "Vq3xT8_secret-key";
+const LINK = `https://example.test/rooms/abc123#key=${KEY}`;
+const fetchMock = jest.fn();
+const answer = (status: number, body: object = {}) => ({ ok: status < 300, status, json: async () => body });
+
+const open = (path: string) => {
+  window.history.replaceState(null, "", path);
+  return render(<App />);
+};
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+beforeEach(() => {
+  window.scrollTo = jest.fn() as any;
+  fetchMock.mockReset();
+  (window as any).fetch = fetchMock;
+});
+afterEach(() => {
+  cleanup();
+  act(() => { store.dispatch(resetAll()); });
+});
+
+test("creating a room asks for name and seats once and opens it", async () => {
+  fetchMock.mockResolvedValue(answer(200, { roomId: "abc123", key: KEY }));
+  open("/start");
+  type("Your name", "  Maya ");
+  fireEvent.click(screen.getByLabelText("4 seats"));
+  press("Create room");
+  await screen.findByText("inside the room");
+  expect(fetchMock.mock.calls[0][0]).toMatch(/\/rooms\?username=Maya&limit=4$/);
+  expect(window.location.pathname + window.location.hash).toBe(`/rooms/abc123#key=${KEY}`);
+});
+
+test("a short name is explained next to the field and nothing is sent", () => {
+  open("/start");
+  type("Your name", "Ma");
+  press("Create room");
+  expect(screen.getByText("Use at least 3 characters.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Your name")).toHaveFocus();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("a failed create keeps what was typed", async () => {
+  fetchMock.mockRejectedValue(new Error("offline"));
+  open("/start");
+  type("Your name", "Maya");
+  press("Create room");
+  await screen.findByText("The room wasn’t created.");
+  expect(screen.getByLabelText("Your name")).toHaveValue("Maya");
+});
+
+test("joining sends the key in a header, never in an address", async () => {
+  fetchMock.mockResolvedValue(answer(200, { limit: 3 }));
+  open("/start?mode=join");
+  type("Invite link", LINK);
+  type("Your name", "Arjun");
+  press("Join room");
+  await screen.findByText("inside the room");
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).not.toContain(KEY);
+  expect(options.headers).toEqual({ "X-Room-Key": KEY });
+  expect(window.location.search).toBe("");
+  expect(document.title).not.toContain(KEY);
+  expect(store.getState().editor.roomLimit).toBe(3);
+});
+
+test("join: something that is not a link is not sent", () => {
+  open("/start?mode=join");
+  type("Invite link", "abc#key=1");
+  type("Your name", "Arjun");
+  press("Join room");
+  expect(screen.getByText("That doesn’t look like an invite link.")).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test.each([
+  [409, /Someone with this name is in the room/],
+  [403, /This room is full/],
+  [500, /We couldn’t reach the room/],
+])("invite link: after a %i you can change the name and try again", async (status, message) => {
+  fetchMock.mockResolvedValueOnce(answer(status)).mockResolvedValueOnce(answer(200, { limit: 2 }));
+  open(`/rooms/abc123#key=${KEY}`);
+  type("Your name", "Al");
+  press("Join room");
+  await screen.findByText(message);
+  expect(screen.getByLabelText("Your name")).toHaveValue("Al");
+  expect(window.location.hash).toBe(`#key=${KEY}`);
+  type("Your name", "Arjun");
+  press("Join room");
+  await screen.findByText("inside the room");
+});
+
+test("invite link that is refused gets its own page", async () => {
+  fetchMock.mockResolvedValue(answer(404));
+  open(`/rooms/abc123#key=${KEY}`);
+  type("Your name", "Arjun");
+  press("Join room");
+  await screen.findByText("This invite link isn’t valid");
+});
+
+test("an old link with a name joins at once and drops the name from the address", async () => {
+  fetchMock.mockResolvedValue(answer(200, { limit: 2 }));
+  open("/rooms/abc123?username=Al");
+  await screen.findByText("inside the room");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(window.location.pathname + window.location.search).toBe("/rooms/abc123");
+});
+
+test("leaving the room's address leaves the room", async () => {
+  fetchMock.mockResolvedValue(answer(200, { limit: 2 }));
+  open("/rooms/abc123?username=Al");
+  await screen.findByText("inside the room");
+  act(() => {
+    window.history.pushState(null, "", "/start");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await waitFor(() => expect(store.getState().editor.roomId).toBeNull());
+});
+
+test("an unknown address says so", () => {
+  open("/nothing-here");
+  expect(screen.getByText("There’s no page at this address")).toBeInTheDocument();
 });
