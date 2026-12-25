@@ -10,7 +10,8 @@ from starlette.websockets import WebSocketState
 from app.core.database import SessionLocal, engine
 from app.main import app
 from app.models.room import Room
-from app.services.websocket_manager import ConnectionManager
+from app.services.room_service import RoomService
+from app.services.websocket_manager import ConnectionManager, manager_instance
 
 
 @pytest.fixture
@@ -148,3 +149,88 @@ def test_manual_save_accepts_nul(client, room_id):
     payload = {"roomId": room_id, "username": "ann", "code": "a\x00b"}
     assert client.post("/rooms/save", json=payload).status_code == 200
     assert stored(room_id)[0] == "ab"
+
+
+def next_users(ws):
+    """The next member list, as {name: (online, typing)}."""
+    while True:
+        msg = ws.receive_json()
+        if msg["type"] == "USER_UPDATE":
+            return {u["username"]: (u["online"], u["typing"]) for u in msg["users"]}
+
+
+@pytest.fixture
+def slow_names(monkeypatch):
+    """A far-away database: every read of the member names takes a while."""
+    reads = []
+    original = RoomService.get_usernames
+
+    def slow(room_id):
+        reads.append(room_id)
+        time.sleep(0.2)
+        return original(room_id)
+
+    monkeypatch.setattr(RoomService, "get_usernames", staticmethod(slow))
+    return reads
+
+
+def test_typing_does_not_hold_up_the_text(client, room_id, slow_names):
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        next_users(ann)
+        with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+            next_users(ben)
+            next_users(ann)
+            slow_names.clear()
+            started = time.monotonic()
+            for n in range(1, 31):
+                ann.send_json({"type": "CODE_UPDATE", "code": "x" * n})
+                ann.send_json({"type": "TYPING_UPDATE", "typing": True})
+            lists = 0
+            while True:
+                msg = ben.receive_json()
+                lists += msg["type"] == "USER_UPDATE"
+                if msg.get("code") == "x" * 30:
+                    break
+            assert time.monotonic() - started < 1
+            assert slow_names == []
+            assert lists == 1  # said once, not per letter
+
+
+def test_typing_start_and_stop_reach_the_others(client, room_id):
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        next_users(ann)
+        with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+            next_users(ben)
+            for typing in (True, True, False, False, True):
+                ann.send_json({"type": "TYPING_UPDATE", "typing": typing})
+            seen = [next_users(ben)["ann"][1] for _ in range(3)]
+            assert seen == [True, False, True]
+
+
+def test_member_list_stays_right_while_someone_types(client, room_id):
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        next_users(ann)
+        ann.send_json({"type": "TYPING_UPDATE", "typing": True})
+        assert next_users(ann) == {"ann": (True, True)}
+        with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+            assert next_users(ben) == {"ann": (True, True), "ben": (True, False)}
+            next_users(ann)
+            leave(ben, room_id, "ben")
+        assert next_users(ann) == {"ann": (True, True), "ben": (False, False)}
+        # From memory now: someone who left keeps their place in the list.
+        ann.send_json({"type": "TYPING_UPDATE", "typing": False})
+        assert next_users(ann) == {"ann": (True, False), "ben": (False, False)}
+
+
+def test_an_empty_room_leaves_no_names_in_memory(client, room_id):
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        next_users(ann)
+        assert manager_instance.member_names[room_id] == ["ann"]
+        leave(ann, room_id, "ann")
+        eventually(lambda: room_id not in manager_instance.member_names)
+        time.sleep(0.3)  # the last list is sent after leaving
+        assert room_id not in manager_instance.member_names
