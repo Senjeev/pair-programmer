@@ -1,0 +1,65 @@
+/* Pair Programmer design tokens. One rule: colour means a person.
+   Everything else is neutral, except warning and danger states. */
+@font-face{font-family:"Instrument Sans";src:url(./fonts/instrument-sans-latin-wght-normal.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(./fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 800;font-display:swap}
+
+:root{
+  --font-ui:"Instrument Sans","Segoe UI",system-ui,sans-serif;
+  --font-code:"JetBrains Mono",Consolas,ui-monospace,monospace;
+
+  /* type scale */
+  --t-xs:.75rem; --t-sm:.8125rem; --t-md:.9375rem; --t-lg:1.125rem;
+  --t-h3:1.375rem; --t-h2:clamp(1.75rem,1.2rem + 1.9vw,2.5rem); --t-h1:clamp(2.5rem,1.4rem + 4.4vw,4.5rem);
+
+  /* spacing, 4px base */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px; --s9:112px;
+
+  /* radius grows with the size of the thing */
+  --r-sm:6px; --r-md:8px; --r-lg:12px; --r-full:999px;
+
+  /* control heights */
+  --h-sm:32px; --h-md:40px; --h-lg:48px;
+
+  /* motion */
+  --d-fast:120ms; --d-base:200ms; --d-slow:360ms;
+  --ease-out:cubic-bezier(.2,.8,.2,1); --ease-in:cubic-bezier(.5,0,.8,.4);
+}
+
+:root,[data-theme=dark]{
+  color-scheme:dark;
+  --canvas:#16181d; --raised:#1d2026; --sunken:#121418; --overlay:#252932; --hover:#282c35;
+  --line:#2b2f38; --line-strong:#454b58;
+  --ink:#eceef2; --ink-2:#adb3bf; --ink-3:#8f96a4; --control:#6c7382;
+  --action:#eceef2; --action-ink:#16181d; --action-hover:#ffffff;
+  --focus:#8fb4ff;
+  --warn:#f2b155; --warn-bg:#2e2618; --danger:#ff8a8a; --danger-bg:#331d20; --danger-solid:#c93a42;
+  --shadow:0 1px 2px rgb(0 0 0/.3),0 16px 40px -12px rgb(0 0 0/.55);
+  --p1:#ffb84d; --p2:#6fb1ff; --p3:#ff8fa3; --p4:#7bd88f; --p5:#b79cff;
+  --p6:#5fd6ce; --p7:#ff9a62; --p8:#c3dc5a; --p9:#f08ce0; --p10:#d0bd9b;
+  --on-p:#16181d;
+  --syn-kw:#9db8de; --syn-str:#a9c49f; --syn-num:#d6b98f; --syn-com:#7f8796; --syn-fn:#f3ead2;
+}
+.pc1{--p:var(--p1)}
+.pc2{--p:var(--p2)}
+.pc3{--p:var(--p3)}
+.pc4{--p:var(--p4)}
+.pc5{--p:var(--p5)}
+.pc6{--p:var(--p6)}
+.pc7{--p:var(--p7)}
+.pc8{--p:var(--p8)}
+.pc9{--p:var(--p9)}
+.pc10{--p:var(--p10)}
+[data-theme=light]{
+  color-scheme:light;
+  --canvas:#f5f6f8; --raised:#ffffff; --sunken:#ffffff; --overlay:#ffffff; --hover:#eceef2;
+  --line:#dfe2e8; --line-strong:#a9afbb;
+  --ink:#16181d; --ink-2:#4b5260; --ink-3:#646c7a; --control:#858c99;
+  --action:#16181d; --action-ink:#ffffff; --action-hover:#31353e;
+  --focus:#2460d8;
+  --warn:#875300; --warn-bg:#fdf1dc; --danger:#b3262e; --danger-bg:#fdebec; --danger-solid:#b3262e;
+  --shadow:0 1px 2px rgb(22 24 29/.06),0 16px 40px -16px rgb(22 24 29/.25);
+  --p1:#935600; --p2:#1c62c2; --p3:#b62d55; --p4:#1d763b; --p5:#6841c6;
+  --p6:#0a6f6b; --p7:#a5420f; --p8:#5a6900; --p9:#982a8a; --p10:#6c5838;
+  --on-p:#ffffff;
+  --syn-kw:#335a94; --syn-str:#3f6a35; --syn-num:#855d23; --syn-com:#6a7280; --syn-fn:#16181d;
+}
