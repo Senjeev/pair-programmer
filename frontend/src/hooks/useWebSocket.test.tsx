@@ -110,3 +110,34 @@ test("an old socket cannot disturb the new one", () => {
   act(() => old.fail());
   expect(result.current.status).toBe("connected");
 });
+
+test("says goodbye after the last edit when leaving", () => {
+  const { result, unmount } = open();
+  act(() => result.current.sendCode("last words"));
+  unmount();
+  expect(last().sent.slice(-2)).toEqual([{ type: "CODE_UPDATE", code: "last words" }, { type: "LEAVE" }]);
+  expect(last().readyState).toBe(3);
+});
+
+test("says goodbye when the page is closed, and returns if the page does", () => {
+  const { result, unmount } = open();
+  const socket = last();
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(socket.sent[socket.sent.length - 1]).toEqual({ type: "LEAVE" });
+  act(() => socket.fail(1000)); // the server ends the connection
+  act(() => { jest.advanceTimersByTime(2000); });
+  expect(FakeSocket.all).toHaveLength(2);
+  expect(result.current.status).toBe("reconnecting");
+
+  unmount();
+  const count = last().sent.length;
+  window.dispatchEvent(new Event("pagehide"));
+  expect(last().sent).toHaveLength(count);
+});
+
+test("leaving before the connection is open sends nothing", () => {
+  const { unmount } = renderHook(() => useWebSocket("room", "Maya", "secret"));
+  last().readyState = 0;
+  unmount();
+  expect(last().sent).toEqual([]);
+});

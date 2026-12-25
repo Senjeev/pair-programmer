@@ -71,8 +71,15 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
       timer = window.setTimeout(connect, delay * (0.75 + Math.random() / 2));
     };
 
+    // The server can notice a closed socket many seconds late, so tell it.
+    const sayGoodbye = () => {
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "LEAVE" }));
+    };
+
     // Drops the socket without waiting for it to notice.
     const drop = () => {
+      sayGoodbye();
       const ws = wsRef.current;
       wsRef.current = null;
       ws?.close();
@@ -98,12 +105,16 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
     connect();
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
+    // Reloading or closing the page. If the browser brings the page back, the
+    // server has ended the socket by then and we reconnect as after any drop.
+    window.addEventListener("pagehide", sayGoodbye);
 
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
+      window.removeEventListener("pagehide", sayGoodbye);
       reconnectRef.current = () => {};
       drop();
     };
