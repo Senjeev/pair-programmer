@@ -9,6 +9,7 @@ import { useWebSocket } from "../hooks/useWebSocket";
 import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useDebouncedTyping } from "../hooks/useDebouncedTyping";
 import { INVALID_LINK, buildInvitePath, roomKeyHeader } from "../lib/inviteLink";
+import { applyRemoteChange } from "../lib/applyRemoteChange";
 import ConfirmModal from "./ConfirmModal";
 import "../App.css";
 import ModalInput from "./ModalInput";
@@ -30,6 +31,7 @@ const CodeEditor: React.FC = () => {
 
   const editorRef = useRef<any | null>(null);
   const monacoRef = useRef<any | null>(null);
+  const applyingRemoteRef = useRef(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   // Popup state
   const [popup, setPopup] = useState<{
@@ -45,9 +47,22 @@ const CodeEditor: React.FC = () => {
   // confirm disconnect modal
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  const receiveCode = (newCode: string) => {
+    let shown: string | null = null;
+    applyingRemoteRef.current = true;
+    try {
+      shown = applyRemoteChange(editorRef.current, newCode);
+    } finally {
+      applyingRemoteRef.current = false;
+    }
+    // Store exactly what the editor shows. If they differ, the Editor component
+    // replaces the whole text and the cursor jumps to the end.
+    dispatch(setCode(shown ?? newCode));
+  };
+
   // websocket handlers update redux
   const { sendCode, sendTyping, close, isOpen, status } = useWebSocket(roomId, username, roomKey, {
-    onCode: (newCode) => dispatch(setCode(newCode)),
+    onCode: receiveCode,
     onUsers: (newUsers) =>dispatch(setUsers({ users: newUsers, limit: roomLimit})) 
 
   });
@@ -79,6 +94,8 @@ const CodeEditor: React.FC = () => {
 
   const onEdit = useCallback(
     (value: string | undefined) => {
+      // Someone else's change: sending it back would loop.
+      if (applyingRemoteRef.current) return;
       const text = value ?? "";
       dispatch(setCode(text));
       sendCode(text);
