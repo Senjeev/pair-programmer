@@ -24,7 +24,7 @@ const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <button className="btn btn-primary" onClick={onConfirm}>
             Yes
           </button>
-          <button className="btn btn-secondary" onClick={onCancel}>
+          <button className="btn btn-secondary" onClick={onCancel} autoFocus>
             No
           </button>
         </div>

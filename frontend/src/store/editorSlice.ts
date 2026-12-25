@@ -5,6 +5,7 @@ interface EditorState {
   code: string;
   username: string | null;
   roomId: string | null;
+  roomKey: string | null; // null for old rooms
   users: User[];
   suggestion: string;
   typingUsers: string[]; // list of usernames typing
@@ -15,6 +16,7 @@ const initialState: EditorState = {
   code: "# Start coding...",
   username: null,
   roomId: null,
+  roomKey: null,
   users: [],
   suggestion: "",
   typingUsers: [],
@@ -30,6 +32,9 @@ const editorSlice = createSlice({
     },
     setRoomId(state, action: PayloadAction<string | null>) {
       state.roomId = action.payload;
+    },
+    setRoomKey(state, action: PayloadAction<string | null>) {
+      state.roomKey = action.payload;
     },
     setCode(state, action: PayloadAction<string>) {
       state.code = action.payload;
@@ -56,6 +61,7 @@ const editorSlice = createSlice({
       state.code = "# Start coding...";
       state.username = null;
       state.roomId = null;
+      state.roomKey = null;
       state.users = [];
       state.suggestion = "";
       state.typingUsers = [];
@@ -67,6 +73,7 @@ const editorSlice = createSlice({
 export const {
   setUsername,
   setRoomId,
+  setRoomKey,
   setCode,
   setUsers,
   setSuggestion,

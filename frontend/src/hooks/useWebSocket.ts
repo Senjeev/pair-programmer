@@ -1,13 +1,19 @@
 // src/hooks/useWebSocket.ts
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { WsMessage } from "../types";
 
 const BACKEND_WS_BASE =
   process.env.REACT_APP_BACKEND_HTTP || "ws://localhost:8000";
 
+export type ConnectionStatus = "connecting" | "connected" | "disconnected" | "invalid";
+
+// Close code the server uses for a wrong or missing key and for no such room.
+const INVALID_LINK_CODE = 4404;
+
 export function useWebSocket(
   roomId: string | null,
   username: string | null,
+  roomKey: string | null,
   handlers: {
     onCode?: (code: string) => void;
     onUsers?: (users: any[]) => void;
@@ -16,17 +22,28 @@ export function useWebSocket(
 ) {
   const wsRef = useRef<WebSocket | null>(null);
 
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+
   const handlerRef = useRef(handlers);
   handlerRef.current = handlers;
 
   useEffect(() => {
     if (!roomId || !username) return;
 
-    const url = `${BACKEND_WS_BASE}/ws/${roomId}/${username}`;
+    setStatus("connecting");
+    const url = `${BACKEND_WS_BASE}/ws/${encodeURIComponent(roomId)}/${encodeURIComponent(username)}`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
+    // Must be the first message: protected rooms wait for it.
+    const handleOpen = () => ws.send(JSON.stringify({ type: "JOIN", key: roomKey }));
+
+    const handleClose = (ev: CloseEvent) =>
+      setStatus(ev.code === INVALID_LINK_CODE ? "invalid" : "disconnected");
+
     const handleMessage = (ev: MessageEvent) => {
+      // The server sends nothing until it has let us in.
+      setStatus("connected");
       try {
         const msg: WsMessage = JSON.parse(ev.data);
 
@@ -50,16 +67,20 @@ export function useWebSocket(
       }
     };
 
+    ws.addEventListener("open", handleOpen);
     ws.addEventListener("message", handleMessage);
+    ws.addEventListener("close", handleClose);
 
     return () => {
+      ws.removeEventListener("open", handleOpen);
       ws.removeEventListener("message", handleMessage);
+      ws.removeEventListener("close", handleClose);
       try {
         ws.close();
       } catch {}
       wsRef.current = null;
     };
-  }, [roomId, username]);
+  }, [roomId, username, roomKey]);
 
   const send = useCallback((payload: object) => {
     const socket = wsRef.current;
@@ -92,5 +113,5 @@ export function useWebSocket(
     []
   );
 
-  return { sendCode, sendTyping, close, isOpen };
+  return { sendCode, sendTyping, close, isOpen, status };
 }

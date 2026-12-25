@@ -2,18 +2,28 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import Editor, { OnMount } from "@monaco-editor/react";
 import { useSelector, useDispatch } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import { RootState } from "../store/store";
 import { setCode, setUsers, resetAll, setRoomLimit } from "../store/editorSlice";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useDebouncedTyping } from "../hooks/useDebouncedTyping";
+import { INVALID_LINK, buildInvitePath, roomKeyHeader } from "../lib/inviteLink";
 import ConfirmModal from "./ConfirmModal";
 import "../App.css";
 import ModalInput from "./ModalInput";
 
+const STATUS_TEXT = {
+  connecting: "Connecting…",
+  connected: "Connected",
+  disconnected: "Disconnected",
+  invalid: INVALID_LINK,
+};
+
 const CodeEditor: React.FC = () => {
   const dispatch = useDispatch();
-  const { roomId, username, users, code ,roomLimit} = useSelector(
+  const navigate = useNavigate();
+  const { roomId, roomKey, username, users, code ,roomLimit} = useSelector(
     (s: RootState) => s.editor
   );
   const [editLimitOpen, setEditLimitOpen] = useState(false);
@@ -36,7 +46,7 @@ const CodeEditor: React.FC = () => {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // websocket handlers update redux
-  const { sendCode, sendTyping, close, isOpen } = useWebSocket(roomId, username, {
+  const { sendCode, sendTyping, close, isOpen, status } = useWebSocket(roomId, username, roomKey, {
     onCode: (newCode) => dispatch(setCode(newCode)),
     onUsers: (newUsers) =>dispatch(setUsers({ users: newUsers, limit: roomLimit})) 
 
@@ -84,7 +94,7 @@ const CodeEditor: React.FC = () => {
   try {
     const res = await fetch(`${process.env.REACT_APP_BACKEND_HTTP}/rooms/save`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...roomKeyHeader(roomKey) },
       body: JSON.stringify({
         roomId,
         username,
@@ -100,7 +110,7 @@ const CodeEditor: React.FC = () => {
       showPopup("info", "Already saved — no new changes.");
     } 
     else if (res.status === 404) {
-      showPopup("error", "Room not found.");
+      showPopup("error", INVALID_LINK);
     } 
     else {
       showPopup("error", "Unexpected server error.");
@@ -113,14 +123,16 @@ const CodeEditor: React.FC = () => {
 const handleEditLimitSubmit = async (value: string) => {
   setEditLimitOpen(false);
   const newLimit = parseInt(value);
-  if (isNaN(newLimit) || newLimit < 1 || newLimit > 20) {
-    return showPopup("error", "Limit must be 1-20");
+  if (isNaN(newLimit) || newLimit < 1 || newLimit > 10) {
+    return showPopup("error", "Limit must be 1-10");
   }
 
   try {
-    const res = await fetch(`${process.env.REACT_APP_BACKEND_HTTP}/rooms/${roomId}/limit?new_limit=${newLimit}`, {
+    const res = await fetch(`${process.env.REACT_APP_BACKEND_HTTP}/rooms/${encodeURIComponent(roomId ?? "")}/limit?new_limit=${newLimit}`, {
       method: "PATCH",
+      headers: roomKeyHeader(roomKey),
     });
+    if (res.status === 404) return showPopup("error", INVALID_LINK);
     if (!res.ok) {
       const data = await res.json();
       console.log(data);
@@ -134,6 +146,15 @@ const handleEditLimitSubmit = async (value: string) => {
   }
 };
 
+  const copyInviteLink = async () => {
+    if (!roomId) return;
+    try {
+      await navigator.clipboard.writeText(window.location.origin + buildInvitePath(roomId, roomKey));
+      showPopup("success", "Invite link copied");
+    } catch {
+      showPopup("error", "Couldn't copy. Copy the link from the address bar.");
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -151,13 +172,14 @@ const handleEditLimitSubmit = async (value: string) => {
     );
 
   const onlineCount = users.filter((u) => u.online).length;
+  const linkWarning = roomKey && status !== "invalid" ? " Copy the invite link first. It is the only way back in." : "";
 
   return (
     <>
       {/* POPUP */}
       {popup && (
         <div className="popup-container">
-          <div className={`popup popup-${popup.type}`}>
+          <div className={`popup popup-${popup.type}`} role="status">
             <span>{popup.message}</span>
             <button className="popup-close" onClick={() => setPopup(null)}>
               ×
@@ -167,24 +189,27 @@ const handleEditLimitSubmit = async (value: string) => {
       )}
 
       <div className="code-editor-container card">
-        <div className="editor-header">
+        <div className="editor-header" style={{ flexWrap: "wrap", gap: "8px" }}>
           {/* Left */}
           <div className="header-left">
             <h2 className="editor-title">Editor</h2>
-            <div className="connection-status">
-              <span className={`status-dot ${roomId ? "connected" : ""}`} />
-              {roomId ? "Connected" : "Offline"}
+            <div className="connection-status" role="status">
+              <span className={`status-dot ${status === "connected" ? "connected" : ""}`} />
+              {STATUS_TEXT[status]}
             </div>
           </div>
 
           {/* SAVE BUTTON */}
-          <div className="room-info" style={{ gap: "8px" }}>
+          <div className="room-info" style={{ gap: "8px", flexWrap: "wrap" }}>
             <button className="btn btn-primary" onClick={() => setSaveConfirmOpen(true)} style={{ padding: "8px 14px" }}> 
               Save
             </button>
 
             <button className="btn btn-secondary-limit" onClick={() => setEditLimitOpen(true)} style={{ padding: "8px 14px" }}>
               Limit
+            </button>
+            <button className="btn btn-primary" onClick={copyInviteLink} style={{ padding: "8px 14px" }}>
+              Copy invite link
             </button>
             <span className="room-badge">Room ID: {roomId}</span>
 
@@ -245,15 +270,17 @@ const handleEditLimitSubmit = async (value: string) => {
           <ConfirmModal
             title="Disconnect?"
             message={
-              isOpen()
+              (isOpen()
                 ? `Are you sure you want to disconnect from room "${roomId}"?`
-                : "Connection lost. Edits made since then were not saved. Copy anything you need before disconnecting."
+                : "Connection lost. Edits made since then were not saved. Copy anything you need before disconnecting.") +
+              linkWarning
             }
             onConfirm={() => {
               // No save here: the server saves when we leave, and after a dropped
               // connection our copy may be older than what others have written.
               dispatch(resetAll());
               setConfirmOpen(false);
+              navigate("/", { replace: true });
             }}
             onCancel={() => setConfirmOpen(false)}
           />

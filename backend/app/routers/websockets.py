@@ -2,12 +2,40 @@ import asyncio
 import json
 import logging
 from fastapi import APIRouter, WebSocket, Depends
+from starlette.websockets import WebSocketState
 
+from app.core.database import SessionLocal
 from app.services.websocket_manager import ConnectionManager, get_manager
 from app.services.room_service import RoomService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+KEY_TIMEOUT_SECONDS = 10
+MAX_JOIN_LENGTH = 1024
+INVALID_LINK_CODE = 4404
+
+
+def _may_enter(room_id: str, key) -> bool:
+    with SessionLocal() as db:
+        return RoomService.may_enter(db, room_id, key)
+
+
+async def _check_access(websocket: WebSocket, room_id: str) -> bool:
+    """Old rooms pass at once. Others must send the key as the first message."""
+    if await asyncio.to_thread(_may_enter, room_id, None):
+        return True
+    try:
+        message = await asyncio.wait_for(websocket.receive(), KEY_TIMEOUT_SECONDS)
+        text = message["text"]
+        if len(text) > MAX_JOIN_LENGTH:  # anyone can send this, so do not parse it
+            return False
+        data = json.loads(text)
+        key = data["key"] if data["type"] == "JOIN" else None
+    except (asyncio.TimeoutError, KeyError, TypeError, ValueError, RecursionError):
+        return False  # not logged: the message may hold a key
+    return await asyncio.to_thread(_may_enter, room_id, key)
+
 
 @router.websocket("/ws/{room_id}/{username}")
 async def websocket_endpoint(
@@ -17,6 +45,11 @@ async def websocket_endpoint(
     manager: ConnectionManager = Depends(get_manager) 
 ):
     try:
+        await websocket.accept()
+        if not await _check_access(websocket, room_id):
+            if websocket.client_state == WebSocketState.CONNECTED:
+                await websocket.close(code=INVALID_LINK_CODE)
+            return
         await manager.connect(room_id, websocket, username)
     except Exception:
         logger.exception(f"Failed to connect websocket for {username}")

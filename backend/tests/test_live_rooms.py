@@ -25,8 +25,10 @@ def room_id():
 
 
 def create(client, room_id, username, limit=5):
-    params = {"username": username, "roomId": room_id, "limit": limit}
-    assert client.post("/rooms", params=params).status_code == 200
+    """An old room: the row only, without a key."""
+    with SessionLocal() as db:
+        db.add(Room(id=room_id, users=[{"username": username, "online": True}], limit=limit))
+        db.commit()
 
 
 def join(client, room_id, username):
@@ -104,6 +106,7 @@ def test_open_sockets_do_not_hold_database_connections(client, room_id):
     # Three is enough to show a leak without exhausting the pool and hanging.
     with ExitStack() as sockets:
         for i in range(3):
+            create(client, f"{room_id}-{i}", "ann")
             ws = sockets.enter_context(client.websocket_connect(f"/ws/{room_id}-{i}/ann"))
             ws.receive_json()
         eventually(lambda: engine.pool.checkedout() == 0, timeout=3)
