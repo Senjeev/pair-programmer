@@ -1,9 +1,10 @@
-fastapi
-uvicorn
-sqlalchemy>=2.0,<2.1
-psycopg2-binary 
-python-dotenv
-websockets
-pydantic
-asyncpg
-pydantic-settings
+# Fixed versions, so a deployment installs what the tests passed with (Python 3.12).
+# To update: change a version, run the tests, then release.
+fastapi==0.168.4
+uvicorn==0.58.0
+sqlalchemy==2.0.59
+psycopg2-binary==2.9.13
+python-dotenv==1.2.4
+websockets==17.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
