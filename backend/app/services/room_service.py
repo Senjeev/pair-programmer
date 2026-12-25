@@ -7,7 +7,6 @@ import secrets
 from typing import List
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy.ext.mutable import MutableDict
 from app.core.database import SessionLocal
 from app.models.room import Room, RoomKey
 
@@ -56,7 +55,11 @@ class RoomService:
             raise HTTPException(404, "Room not found")
 
     @staticmethod
-    def join_room(db: Session, room_id: str, username: str):
+    def join_room(db: Session, room_id: str, username: str, manager):
+        # Only a live connection blocks a name: the stored flag can stick after a crash.
+        if any(u["username"] == username for u in RoomService.active_user_objs(manager, room_id)):
+            raise HTTPException(409, "User already online")
+
         # Lock the row: the member list is read, changed and written back.
         room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
 
@@ -64,22 +67,16 @@ class RoomService:
 
             raise HTTPException(404, "Room does not exist")
 
-        users_list = room.users or []
-        room.users = [MutableDict(u) for u in users_list]
-        
-        active_usernames = {u["username"] for u in room.users}
+        # By name, because older versions stored some members more than once.
+        members = {}
+        for u in room.users or []:
+            members.setdefault(u["username"], dict(u))
 
-        if len(room.users) >= room.limit and username not in active_usernames:
+        if len(members) >= room.limit and username not in members:
             raise HTTPException(403, "Room is full")
 
-        existing_user = next((u for u in room.users if u["username"] == username.lower()), None)
-
-        if existing_user:
-            if existing_user.get("online"):
-                raise HTTPException(409, "User already online")
-            existing_user["online"] = True
-        else:
-            room.users.append(MutableDict({"username": username, "online": True}))
+        members.setdefault(username, {"username": username})["online"] = True
+        room.users = list(members.values())
 
         db.commit()
         db.refresh(room)
