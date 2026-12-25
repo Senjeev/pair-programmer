@@ -11,6 +11,9 @@ class RoomResponse(BaseModel):
     users: List[UserSchema]
     limit : int
 
+class CreateRoomResponse(RoomResponse):
+    key: str
+
 
 class AutocompleteRequest(BaseModel):
     code: str

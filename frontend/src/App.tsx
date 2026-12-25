@@ -2,7 +2,15 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { store, RootState } from "./store/store";
-import { setRoomId, setRoomLimit, setUsername } from "./store/editorSlice";
+import { setRoomId, setRoomKey, setRoomLimit, setUsername } from "./store/editorSlice";
+import {
+  INVALID_LINK,
+  Invite,
+  buildInvitePath,
+  joinErrorMessage,
+  parseInvite,
+  roomKeyHeader,
+} from "./lib/inviteLink";
 import CodeEditor from "./components/CodeEditor";
 import { BrowserRouter as Router, useLocation, useNavigate } from "react-router-dom";
 import Popup from "./components/Popup";
@@ -10,19 +18,13 @@ import ModalInput from "./components/ModalInput";
 import "./App.css";
 import BackgroundRays from "./components/BackgroundRays";
 
-// Helper to generate Room ID using trimmed username
-const generateRoomId = (username: string) => {
-  const safeUser = username.trim();
-  const random = Math.random().toString(36).substring(2, 8).toUpperCase();
-  return `${safeUser}-room-${random}`;
-};
-
 interface RoomManagerProps {
   addPopup: (message: string, type?: "success" | "error" | "info") => void;
 }
 
 const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const [enteredUsername, setEnteredUsername] = useState("");
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
@@ -62,13 +64,10 @@ const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
       return addPopup("Room limit must be 1-10", "error");
     }
 
-    // Use trimmed username for generation
-    const newRoomId = generateRoomId(trimmedUsername);
-
     try {
       // Use trimmedUsername in API call
       const res = await fetch(
-        `${process.env.REACT_APP_BACKEND_HTTP}/rooms?username=${trimmedUsername}&roomId=${newRoomId}&limit=${limit}`,
+        `${process.env.REACT_APP_BACKEND_HTTP}/rooms?username=${encodeURIComponent(trimmedUsername)}&limit=${limit}`,
         { method: "POST" }
       );
 
@@ -77,11 +76,15 @@ const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
         return;
       }
 
+      const data = await res.json();
+
       // Store trimmed values in Redux
       dispatch(setUsername(trimmedUsername));
-      dispatch(setRoomId(newRoomId));
+      dispatch(setRoomKey(data.key));
+      dispatch(setRoomId(data.roomId));
       addPopup(`Room created!`, "success");
       dispatch(setRoomLimit(limit));
+      navigate(buildInvitePath(data.roomId, data.key), { replace: true });
 
     } catch (err) {
       console.log(err);
@@ -101,33 +104,35 @@ const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
     setRoomModalOpen(true);
   };
 
-  const handleRoomSubmit = async (roomIdInput: string) => {
+  const handleRoomSubmit = async (linkInput: string) => {
     setRoomModalOpen(false);
 
     // TRIM BOTH INPUTS HERE
-    const trimmedRoomId = roomIdInput.trim();
+    const trimmedLink = linkInput.trim();
     const trimmedUsername = enteredUsername.trim();
 
-    if (!trimmedRoomId) return addPopup("Room ID required", "error");
+    if (!trimmedLink) return addPopup("Invite link required", "error");
+    const invite = parseInvite(trimmedLink);
+    if (!invite) return addPopup(INVALID_LINK, "error");
 
     try {
       // Use trimmed values in API call
       const res = await fetch(
-        `${process.env.REACT_APP_BACKEND_HTTP}/rooms/${trimmedRoomId}?username=${trimmedUsername}`
+        `${process.env.REACT_APP_BACKEND_HTTP}/rooms/${encodeURIComponent(invite.roomId)}?username=${encodeURIComponent(trimmedUsername)}`,
+        { headers: roomKeyHeader(invite.key) }
       );
 
-      if (res.status === 409) return addPopup("User with this name already exists", "error");
-      if (res.status === 404) return addPopup("Room not found", "error");
-      if (res.status === 403) return addPopup("Room is full", "error");
-      if (!res.ok) return addPopup("Server error", "error");
+      if (!res.ok) return addPopup(joinErrorMessage(res.status), "error");
 
       const data = await res.json();
       
       // Store trimmed values in Redux
-      dispatch(setRoomId(trimmedRoomId));
       dispatch(setUsername(trimmedUsername));
+      dispatch(setRoomKey(invite.key));
+      dispatch(setRoomId(invite.roomId));
       dispatch(setRoomLimit(data.limit));
       addPopup("Joined room successfully!", "success");
+      navigate(buildInvitePath(invite.roomId, invite.key), { replace: true });
     } catch {
       addPopup("Server error", "error");
     }
@@ -159,8 +164,8 @@ const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
       {/* Modal for entering room ID */}
       {roomModalOpen && (
         <ModalInput
-          title="Enter Room ID"
-          placeholder="Room ID..."
+          title="Join Room"
+          placeholder="Paste invite link"
           onSubmit={handleRoomSubmit}
           onClose={() => setRoomModalOpen(false)}
         />
@@ -181,34 +186,41 @@ const RoomManager: React.FC<RoomManagerProps> = ({ addPopup }) => {
 
 
 const RoomUrlHandler: React.FC<{ addPopup: (m: string, t?: any) => void }> = ({ addPopup }) => {
-  const { pathname, search } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const hasRun = useRef(false);
 
   const [usernameModalOpen, setUsernameModalOpen] = useState(false);
-  const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
 
-  const handleAutoJoin = useCallback(async (roomId: string, username: string) => {
-    const safeRoomId = roomId.trim();
+  // A failed join keeps the address, which may be the only copy of the link,
+  // unless the link itself is invalid.
+  const handleAutoJoin = useCallback(async (invite: Invite, username: string) => {
     const safeUsername = username.trim();
 
     try {
-      const res = await fetch(`${process.env.REACT_APP_BACKEND_HTTP}/rooms/${safeRoomId}?username=${safeUsername}`);
+      const res = await fetch(
+        `${process.env.REACT_APP_BACKEND_HTTP}/rooms/${encodeURIComponent(invite.roomId)}?username=${encodeURIComponent(safeUsername)}`,
+        { headers: roomKeyHeader(invite.key) }
+      );
 
       if (!res.ok) {
-        addPopup("Room not found or full", "error");
-        return navigate("/");
+        addPopup(joinErrorMessage(res.status), "error");
+        if (res.status === 404) navigate("/");
+        return;
       }
 
       const data = await res.json();
       dispatch(setUsername(safeUsername));
-      dispatch(setRoomId(safeRoomId));
+      dispatch(setRoomKey(invite.key));
+      dispatch(setRoomId(invite.roomId));
       dispatch(setRoomLimit(data.limit));
       addPopup("Joined via URL!", "success");
+      // Drops ?username=, or a friend given this address would join under our name.
+      navigate(buildInvitePath(invite.roomId, invite.key), { replace: true });
     } catch {
       addPopup("Server error", "error");
-      navigate("/");
     }
   }, [addPopup, navigate, dispatch]);
 
@@ -218,12 +230,15 @@ const RoomUrlHandler: React.FC<{ addPopup: (m: string, t?: any) => void }> = ({ 
     hasRun.current = true;
 
     // Match /rooms/<id>
-    const match = pathname.match(/\/rooms\/([^/?]+)/);
-    if (!match) return;
+    if (!/\/rooms\/[^/]+/.test(pathname)) return;
 
-    // Trim roomId from URL
-    const roomId = match[1].trim();
-    setPendingRoomId(roomId);
+    const invite = parseInvite(pathname + search + hash);
+    if (!invite) {
+      addPopup(INVALID_LINK, "error");
+      navigate("/");
+      return;
+    }
+    setPendingInvite(invite);
 
     // Read username from query
     const query = new URLSearchParams(search);
@@ -232,12 +247,12 @@ const RoomUrlHandler: React.FC<{ addPopup: (m: string, t?: any) => void }> = ({ 
     if (rawUsername) {
       // Trim username from URL parameters
       const trimmedUsername = rawUsername.trim();
-      handleAutoJoin(roomId, trimmedUsername);
+      handleAutoJoin(invite, trimmedUsername);
     } else {
       // Ask for username
       setUsernameModalOpen(true);
     }
-  }, [pathname, search, handleAutoJoin]);
+  }, [pathname, search, hash, handleAutoJoin, addPopup, navigate]);
 
 
   const handleUsernameSubmit = async (userInput: string) => {
@@ -246,14 +261,11 @@ const RoomUrlHandler: React.FC<{ addPopup: (m: string, t?: any) => void }> = ({ 
     // TRIM HERE
     const trimmedInput = userInput.trim();
 
-    if (!trimmedInput) {
-      addPopup("Username required", "error");
-      return navigate("/");
-    }
+    if (!trimmedInput) return addPopup("Username required", "error");
 
-    if (!pendingRoomId) return;
+    if (!pendingInvite) return;
 
-    handleAutoJoin(pendingRoomId, trimmedInput);
+    handleAutoJoin(pendingInvite, trimmedInput);
   };
 
   return (

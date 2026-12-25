@@ -1,18 +1,59 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import secrets
 from typing import List
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.mutable import MutableDict
 from app.core.database import SessionLocal
-from app.models.room import Room
+from app.models.room import Room, RoomKey
 
 logger = logging.getLogger(__name__)
 
 AUTOSAVE_INTERVAL_SECONDS = 5
 
 class RoomService:
+
+    @staticmethod
+    def hash_key(key) -> str:
+        # Must not fail on any input: a crash would happen only for rooms that exist.
+        if not isinstance(key, str):
+            key = ""
+        return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()
+
+    @staticmethod
+    def create_room(db: Session, username: str, limit: int):
+        """Store a new room with its key hash. The key is returned only here."""
+        key = secrets.token_urlsafe(32)
+        room = Room(
+            id=secrets.token_hex(8),
+            users=[{"username": username, "online": True}],
+            limit=limit
+        )
+        db.add(room)
+        db.flush()  # the key row refers to the room
+        db.add(RoomKey(room_id=room.id, key_hash=RoomService.hash_key(key)))
+        db.commit()
+        db.refresh(room)
+        return room, key
+
+    @staticmethod
+    def may_enter(db: Session, room_id: str, key) -> bool:
+        """A room without a key row is an old room and needs no key."""
+        # Same steps for a wrong key and a missing room, so they look alike.
+        given = RoomService.hash_key(key)
+        room = db.query(Room.id).filter(Room.id == room_id).first()
+        stored = db.query(RoomKey.key_hash).filter(RoomKey.room_id == room_id).first()
+        matches = hmac.compare_digest(given, stored.key_hash if stored else "")
+        return room is not None and (stored is None or matches)
+
+    @staticmethod
+    def require_access(db: Session, room_id: str, key):
+        if not RoomService.may_enter(db, room_id, key):
+            raise HTTPException(404, "Room not found")
 
     @staticmethod
     def join_room(db: Session, room_id: str, username: str):
@@ -50,12 +91,9 @@ class RoomService:
 
     @staticmethod
     def mark_user_online(room_id: str, username: str) -> str:
-        """Add or update the member, creating the room if needed. Returns its saved code."""
+        """Add or update the member of an existing room. Returns its saved code."""
         with SessionLocal() as db:
-            room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
-            if not room:
-                room = Room(id=room_id, code="", users=[], limit=5)
-                db.add(room)
+            room = db.query(Room).filter(Room.id == room_id).with_for_update().one()
 
             users = [dict(u) for u in room.users or []]
             existing = next((u for u in users if u.get("username") == username), None)

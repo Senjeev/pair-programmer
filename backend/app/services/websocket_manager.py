@@ -42,8 +42,8 @@ class ConnectionManager:
             self.latest_code.pop(room_id, None)
 
     async def connect(self, room_id: str, websocket: WebSocket, username: str):
+        """Add an already accepted socket to the room."""
         try:
-            await websocket.accept()
             async with self._get_lock(room_id):
                 self.active_connections.setdefault(room_id, []).append({
                     "socket": websocket,

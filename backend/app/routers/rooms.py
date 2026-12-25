@@ -1,44 +1,33 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import get_db
 from app.models.room import Room
-from app.schemas.schemas import RoomResponse, SaveRequest
+from app.schemas.schemas import CreateRoomResponse, RoomResponse, SaveRequest
 from app.services.room_service import RoomService
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-@router.post("/rooms", response_model=RoomResponse)
+@router.post("/rooms", response_model=CreateRoomResponse)
 def create_room(
     username: str = Query(...),
-    roomId: str = Query(...),
+    roomId: Optional[str] = Query(None),
     limit: int = Query(..., ge=1, le=10),
     db: Session = Depends(get_db)
 ):
+    # Only old pages choose the ID. Refused whether or not that room exists.
+    if roomId is not None:
+        raise HTTPException(400, "This page is out of date. Reload it to create a room.")
     try:
-        existing = db.query(Room).filter(Room.id == roomId).first()
-        if existing:
-            return RoomResponse(
-                roomId=existing.id,
-                users=existing.users or [],
-                limit=existing.limit
-            )
-
-        room = Room(
-            id=roomId,
-            users=[{"username": username, "online": True}],
-            limit=limit
-        )
-
-        db.add(room)
-        db.commit()
-        db.refresh(room)
-        return RoomResponse(
+        room, key = RoomService.create_room(db, username, limit)
+        return CreateRoomResponse(
             roomId=room.id,
             users=room.users or [],
-            limit=room.limit
+            limit=room.limit,
+            key=key
         )
     except SQLAlchemyError:
         db.rollback()
@@ -53,9 +42,11 @@ def create_room(
 def get_room(
     room_id: str,
     username: str = Query(...),
+    x_room_key: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ):
     try:
+        RoomService.require_access(db, room_id, x_room_key)
         room = RoomService.join_room(db, room_id, username)
 
         return RoomResponse(
@@ -71,8 +62,13 @@ def get_room(
 
 
 @router.post("/rooms/save")
-def save_code(payload: SaveRequest, db: Session = Depends(get_db)):
+def save_code(
+    payload: SaveRequest,
+    x_room_key: Optional[str] = Header(None),
+    db: Session = Depends(get_db)
+):
     try:
+        RoomService.require_access(db, payload.roomId, x_room_key)
         room = db.query(Room).filter(Room.id == payload.roomId).first()
         if not room:
             raise HTTPException(404, "Room not found")
@@ -100,9 +96,11 @@ def save_code(payload: SaveRequest, db: Session = Depends(get_db)):
 def update_room_limit(
     room_id: str,
     new_limit: int = Query(..., ge=1, le=10),
+    x_room_key: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ):
     try:
+        RoomService.require_access(db, room_id, x_room_key)
         room = db.query(Room).filter(Room.id == room_id).first()
         if not room:
             raise HTTPException(404, "Room not found")
