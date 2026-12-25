@@ -1,0 +1,26 @@
+.shell{min-height:100dvh;display:grid;grid-template-rows:auto 1fr}
+.top{display:flex;align-items:center;justify-content:space-between;height:64px;padding:0 32px}
+.entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch}
+.form-side{padding:clamp(24px,7vh,88px) 32px 48px;display:flex;justify-content:center}
+.form-in{width:100%;max-width:420px}
+.form-in h1{font-size:var(--t-h2)}
+.form-in .sub{color:var(--ink-2);margin-top:10px}
+.form-in form{display:grid;gap:26px;margin-top:32px}
+.seg{display:grid;grid-template-columns:1fr 1fr;margin-bottom:32px;border-bottom:1px solid var(--line)}
+.seg a{padding:12px 0;text-align:center;text-decoration:none;color:var(--ink-2);font-weight:550;border-bottom:2px solid transparent;margin-bottom:-1px}
+.seg a:hover{color:var(--ink)}.seg a[aria-current]{color:var(--ink);border-color:var(--ink)}
+.see{background:var(--sunken);border:1px solid var(--line);border-width:1px 0 0 1px;border-top-left-radius:var(--r-lg);overflow:hidden;display:flex;flex-direction:column;min-height:480px}
+.see p{padding:28px 32px 8px;color:var(--ink-2)}
+.see .ed{flex:1;pointer-events:none;overflow:hidden;font-size:15px;--lh:26px}
+.see-chip{display:none;font-size:var(--t-sm);color:var(--ink-2)}
+.see-chip .tag{margin:0 0 0 4px;display:inline-block;animation:none}
+.center{display:grid;place-items:center;padding:24px 24px 14vh;text-align:center}
+.center>div{max-width:440px}.center h1{font-size:var(--t-h2)}.center p{color:var(--ink-2);margin:14px 0 28px}
+.center .acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.lostmark{height:72px;display:flex;justify-content:center;gap:10px;margin-bottom:28px}
+.lostmark i{width:5px;height:56px;border-radius:3px;background:var(--line-strong)}.lostmark i:first-child{background:var(--p1);animation:blink 1.1s steps(1) 6}
+@media(max-width:900px){.entry{grid-template-columns:minmax(0,1fr)}.see{display:none}.see-chip{display:block}.form-side{padding-top:24px}}
+@media(max-width:640px){.top{padding:0 16px;height:56px}.form-side{padding-inline:16px}.form-in{max-width:none}.center .btn{width:100%}}
+
+.note-slot:empty{display:none}
+#link{font-size:14px}

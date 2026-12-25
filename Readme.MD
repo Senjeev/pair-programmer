@@ -11,7 +11,7 @@ https://pair-programmer-lake.vercel.app/
 
 ### UI Preview: Landing Page
 
-Below is a screenshot of the application's landing page where users can join or create a collaborative room.
+Below is a screenshot of the application's landing page.
 
 ![Pair Programming](/frontend/public/front-page.png)
 
@@ -250,34 +250,23 @@ Rooms created before keys were added have none. They stay unprotected and open b
 
 ## 9. Frontend Features
 
-### 9.1. Room Creation Flow
-* Users can create a room only after entering a valid username.
-* **Username validation rules:**
-    * Must not be empty.
-    * Must be at least 3 characters long.
-* If the username is missing or too short → Room creation is blocked with a proper UI message.
-* While creating a room, the user must enter the **initial room limit**.
-* **Maximum allowed room limit:** 10 users.
-* Limit is validated before room creation; invalid limits are rejected with a UI alert.
+### 9.1. Pages
+| Address | What it shows |
+| :--- | :--- |
+| `/` | Landing page with a two-screen demo you can type in |
+| `/start` | One form to create a room or join with a link |
+| `/rooms/<id>#key=<key>` | Asks for a name, then opens the room |
 
-### 9.2. Room Join Functionality
-* Users can join an existing room using:
-    * Invite link (`/rooms/<id>#key=<key>`), or the Room ID alone for old rooms
-    * Username
-* If the room is **not full**, the user is allowed in; otherwise, the UI shows a *"Room is full"* message.
-* **Username Collision Handling:**
-    * If a user with the same username is already present & online:
-        * Another user cannot join using the same username.
-        * UI shows: `"Username already exists"`.
+### 9.2. Creating and joining
+* A name needs at least 3 characters to create a room or join from `/start`. The invite page also accepts shorter names, so people who already have one can come back.
+* A room has 1 to 10 seats. Seats can be added later, but not taken away.
+* A full room, a name that is in use and a link that isn't valid each get their own message.
+* The key stays in the part of the address after `#`, which browsers do not send to a server.
 
-### 9.3. Code Editor UI
-* The **Room ID** is displayed on the editor’s top-right corner. To share the room, use **Copy invite link** or the address bar; the ID alone does not open it.
-* **Typing indication** is implemented to show when a user is typing to others.
-* **User List:** Displays connected users (distinguishes online vs. offline using color differentiation).
-* **Stats Panel:** Shows total online users, total users, and the room limit.
-* **Controls:**
-    * **Save Button:** Sends the current code content to the backend.
-    * **Limit Button:** Allows editing the limit with backend validation (new limit must be greater than the current one).
-    * **Disconnect Button:** Allows the user to immediately exit:
-        1. WebSocket connection closes.
-        2. User is marked offline to other online users.
+### 9.3. The room
+* **People:** each person has a colour, the same on every screen. The panel shows who is here, who is typing and which line they changed last.
+* **Changes:** lines light up in the colour of the person who just changed them, with their name. Your cursor stays where it is.
+* **Connection:** if the connection drops, typing is paused and the room reconnects by itself.
+* **Saving:** happens every 5 seconds. **Save now** or Ctrl+S saves at once.
+* **Phones:** tabs at the bottom, and a row of symbols above the keyboard.
+* **Theme:** follows the device until you choose light or dark.

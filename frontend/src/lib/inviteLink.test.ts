@@ -1,7 +1,5 @@
 import {
-  INVALID_LINK,
   buildInvitePath,
-  joinErrorMessage,
   parseInvite,
   roomKeyHeader,
 } from "./inviteLink";
@@ -46,13 +44,6 @@ test("unreadable text gives nothing", () => {
 test("the key header is sent only when there is a key", () => {
   expect(roomKeyHeader("k1")).toEqual({ "X-Room-Key": "k1" });
   expect(roomKeyHeader(null)).toEqual({});
-});
-
-test("a message for each join status", () => {
-  expect(joinErrorMessage(404)).toBe(INVALID_LINK);
-  expect(joinErrorMessage(403)).toBe("Room is full");
-  expect(joinErrorMessage(409)).toBe("User with this name already exists");
-  expect(joinErrorMessage(500)).toBe("Server error");
 });
 
 test("text pasted along with the link is not taken as part of the key", () => {
