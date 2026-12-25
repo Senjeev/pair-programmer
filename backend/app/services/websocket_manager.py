@@ -14,6 +14,8 @@ class ConnectionManager:
         self.latest_code: Dict[str, str] = {}
         # Rooms whose latest_code has not been written to the database yet.
         self.unsaved: Set[str] = set()
+        # Everyone with a seat, by room. Only for rooms with someone connected.
+        self.member_names: Dict[str, List[str]] = {}
         # Weak values: a lock lives exactly as long as someone holds or awaits it.
         self._db_locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
 
@@ -70,6 +72,7 @@ class ConnectionManager:
                 ]
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
+                    self.member_names.pop(room_id, None)
                     self._locks.pop(room_id, None)
         except Exception:
             logger.exception("Error during websocket disconnect")
@@ -113,15 +116,15 @@ class ConnectionManager:
         if dead_sockets:
             await self.remove_dead_sockets(room_id, dead_sockets)
 
-    async def broadcast_typing(self, room_id: str, sender_socket: WebSocket, typing: bool):
-        try:
-            async with self._get_lock(room_id):
-                for conn in self.active_connections.get(room_id, []):
-                    if conn["socket"] == sender_socket:
-                        conn["typing"] = typing
-                        break
-        except Exception:
-            pass
+    async def set_typing(self, room_id: str, sender_socket: WebSocket, typing: bool) -> bool:
+        """Returns whether it changed. Pages send this with every keystroke."""
+        async with self._get_lock(room_id):
+            for conn in self.active_connections.get(room_id, []):
+                if conn["socket"] == sender_socket:
+                    changed = conn["typing"] != typing
+                    conn["typing"] = typing
+                    return changed
+        return False
 
     async def remove_dead_sockets(self, room_id: str, dead_sockets: list):
         try:
@@ -136,6 +139,7 @@ class ConnectionManager:
 
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
+                    self.member_names.pop(room_id, None)
                     self._locks.pop(room_id, None)
         except Exception:
             logger.exception("Failed to remove dead sockets")

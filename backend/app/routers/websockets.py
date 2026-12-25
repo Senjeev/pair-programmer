@@ -92,8 +92,9 @@ async def websocket_endpoint(
                         await manager.broadcast_code(room_id, RoomService.clean_code(code), websocket)
 
                 elif msg_type == "TYPING_UPDATE":
-                    await manager.broadcast_typing(room_id, websocket, data.get("typing", False))
-                    await RoomService.send_user_list(room_id, manager)
+                    # No database here: the sender's next edits wait behind this.
+                    if await manager.set_typing(room_id, websocket, bool(data.get("typing", False))):
+                        await RoomService.send_user_list(room_id, manager, use_known_names=True)
                 
                 elif msg_type == "USER_UPDATE":
                      await RoomService.send_user_list(room_id, manager)

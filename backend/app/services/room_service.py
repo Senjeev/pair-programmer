@@ -182,10 +182,14 @@ class RoomService:
             return []
 
     @staticmethod
-    async def send_user_list(room_id: str, manager):
+    async def send_user_list(room_id: str, manager, use_known_names: bool = False):
         try:
-            async with manager.db_lock(room_id):
-                usernames = await asyncio.to_thread(RoomService.get_usernames, room_id)
+            usernames = manager.member_names.get(room_id) if use_known_names else None
+            if usernames is None:
+                async with manager.db_lock(room_id):
+                    usernames = await asyncio.to_thread(RoomService.get_usernames, room_id)
+                if room_id in manager.active_connections:
+                    manager.member_names[room_id] = usernames
 
             # Read after the database call, so the list we send is current.
             active_users = RoomService.active_user_objs(manager, room_id)
