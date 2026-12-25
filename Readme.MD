@@ -22,61 +22,43 @@ Below is a screenshot of the application's landing page.
  **Backend:** Python, FastAPI, WebSockets
 
 
-## Environment Variables
-
-To run this project, you will need to add the following environment variables to your .env file
-
-```bash
- cd backend
-```
-create a .env and paste  below one with you actual DB URI
-
-```bash
-`DATABASE_URL`: postgresql://username:password@localhost:5432/realtime
-```
-
-```bash
- cd backend
-```
-create a .env and paste  below one
-
-```bash
-REACT_APP_BACKEND_HTTP=http://localhost:8000
-```
-
-
 ## Run Locally
 
-Clone the project
+You need Python 3.12, Node.js 24 and a PostgreSQL database.
 
-## Backend
-```bash
- cd backend
-```
-Install the required dependencies in virtual environment
+### Backend
 
 ```bash
- python3 -m venv venv
-
- source venv/bin/activate
-
- venv\Scripts\activate
-
- pip install -r requirements.txt
+cd backend
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env              # then put your own database address in .env
+uvicorn app.main:app --reload     # runs on http://localhost:8000
 ```
-After that run the below command
-```bash
- uvicorn app.main:app –reload                         (Server will be on live)
-```
-## Frontend
+
+### Frontend
 
 ```bash
- cd frontend        
-
- npm install 
-
- npm start                
+cd frontend
+npm ci
+cp .env.example .env              # the address of the backend
+npm start                         # runs on http://localhost:3000
 ```
+
+### Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+```bash
+cd frontend
+npm test -- --watchAll=false
+```
+
 ## Project Structure
 ```
 backend/
@@ -98,8 +80,10 @@ backend/
 │   │   └── websockets.py      
 │   └── utils/
 │       └── constants.py      
+│── tests/
 │── requirements.txt
-│── README.md 
+│── requirements-dev.txt
+│── .env.example
 ```
 
 ## 3. Architecture Overview
@@ -190,7 +174,7 @@ Rooms created before keys were added have none. They stay unprotected and open b
 
 ### Autocomplete
 * **Method:** `POST`
-* **URL:** `http://localhost:8000/autocomplete`
+* **URL:** `http://localhost:8000/autocomplete/`
 * **Payload:**
   ```json
   {
@@ -198,20 +182,21 @@ Rooms created before keys were added have none. They stay unprotected and open b
     "cursorPosition": 2,
     "language": "python"
   }
+  ```
 
 
 ## 7. LIMITATIONS:
 
 | Area | Current Behaviour | Limitation / Why |
 | :--- | :--- | :--- |
-| Real-Time Sync | WebSocket broadcasts code to all users; typing indicator implemented | **No live cursors:** cannot see exact cursor positions of other users |
+| Real-Time Sync | WebSocket broadcasts code to all users; lines light up in the colour of whoever changed them | **No live cursors:** cannot see exact cursor positions of other users |
 | Persistence | Two tables: room code and users, and key hashes | **Scalability issue:** difficult to track data if multiple customers/rooms grow; no table-level separation |
-| Code History | Only latest code snapshot is saved on disconnect | **No detailed log/history:** cannot track edits per user or recover intermediate changes |
-| Frontend Metadata | Whole code is saved per update | Cannot track **“last edited by”**: edits from multiple users overwrite the previous state |
+| Code History | Only the latest code is saved, every 5 seconds and when someone leaves | **No detailed log/history:** cannot track edits per user or recover intermediate changes |
+| Frontend Metadata | Whole code is saved per update | **Last write wins:** if two people type at the same moment, one change can be lost |
 | Authentication | Username passed via URL | **No login/JWT/Auth:** a room needs its invite link, but names can still be faked |
 | Scaling | Single-instance in-memory manager | **Cannot horizontally scale:** needs Redis or similar for multi-instance support |
 | Autocomplete | Regex-based word suggestions | **Not AI-powered:** lacks context-aware suggestions |
-| IDE/Editor | Simple text editor assigned (Monaco) | **No programming IDE features:** lacks syntax highlighting, language support, linting, and code formatting |
+| IDE/Editor | Monaco with Python syntax colours | **Python only:** no linting, formatting or running of code |
 
 
 
