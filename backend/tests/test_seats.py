@@ -130,14 +130,16 @@ def test_a_room_over_its_limit_from_before_does_not_let_more_in(client, room_id)
 
 def test_added_seats_reach_everyone(client, room_id):
     add_room(room_id, {"ann": None}, limit=2)
-    with client.websocket_connect(f"/ws/{room_id}/ann") as ann, client.websocket_connect(f"/ws/{room_id}/ben") as ben:
-        assert next_list(ben)["limit"] == 2
-        next_list(ann), next_list(ann)
-        assert client.patch(f"/rooms/{room_id}/limit", params={"new_limit": 4}).status_code == 200
-        assert next_list(ann)["limit"] == 4
-        assert next_list(ben)["limit"] == 4
-        ann.send_json({"type": "TYPING_UPDATE", "typing": True})  # from memory
-        assert next_list(ben)["limit"] == 4
+    with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+        next_list(ann)  # before ben connects, or he could get her opening list too
+        with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+            assert next_list(ben)["limit"] == 2
+            next_list(ann)
+            assert client.patch(f"/rooms/{room_id}/limit", params={"new_limit": 4}).status_code == 200
+            assert next_list(ann)["limit"] == 4
+            assert next_list(ben)["limit"] == 4
+            ann.send_json({"type": "TYPING_UPDATE", "typing": True})  # from memory
+            assert next_list(ben)["limit"] == 4
 
 
 def test_names_have_a_limit(client, room_id):
