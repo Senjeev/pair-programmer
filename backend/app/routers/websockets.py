@@ -86,6 +86,11 @@ async def websocket_endpoint(
                 data = json.loads(message["text"])
                 msg_type = data.get("type")
 
+                if msg_type == "LEAVE":
+                    # Pages say this before they close: the close itself can arrive
+                    # many seconds later, and until then the name stays taken.
+                    break
+
                 if msg_type == "CODE_UPDATE":
                     code = data.get("code", "")
                     if isinstance(code, str):  # this gets saved to a text column

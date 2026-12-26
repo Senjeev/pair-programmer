@@ -234,3 +234,24 @@ def test_an_empty_room_leaves_no_names_in_memory(client, room_id):
         eventually(lambda: room_id not in manager_instance.member_names)
         time.sleep(0.3)  # the last list is sent after leaving
         assert room_id not in manager_instance.member_names
+
+
+def test_saying_goodbye_frees_the_name_before_the_connection_closes(client, room_id):
+    """Behind a proxy the server can learn of a closed connection many seconds late."""
+    create(client, room_id, "ann")
+    with client.websocket_connect(f"/ws/{room_id}/ben") as ben:
+        next_users(ben)
+        with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
+            next_users(ann)
+            next_users(ben)
+            assert client.get(f"/rooms/{room_id}", params={"username": "ann"}).status_code == 409
+            ann.send_json({"type": "CODE_UPDATE", "code": "last words"})
+            ann.send_json({"type": "LEAVE"})
+            # ann's connection is still open here.
+            eventually(lambda: stored(room_id) == ("last words", {"ann": False, "ben": True}), timeout=3)
+            assert next_users(ben) == {"ann": (False, False), "ben": (True, False)}
+            join(client, room_id, "ann")
+        # Only ann left.
+        assert client.get(f"/rooms/{room_id}", params={"username": "ben"}).status_code == 409
+        ben.send_json({"type": "TYPING_UPDATE", "typing": True})
+        assert next_users(ben)["ben"] == (True, True)
