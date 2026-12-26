@@ -67,7 +67,9 @@ async def websocket_endpoint(
         if not has_seat:
             await _refuse(websocket, ROOM_FULL_CODE)
             return
-        await manager.connect(room_id, websocket, username)
+        # Pages that send only their changes say so. The others send the whole text.
+        sync = "sync" in websocket.query_params
+        await manager.connect(room_id, websocket, username, sync)
     except Exception:
         logger.exception(f"Failed to connect websocket for {username}")
         await websocket.close()
@@ -81,7 +83,10 @@ async def websocket_endpoint(
         # The live copy wins even when empty: someone may have cleared the editor.
         live_code = manager.get_code(room_id)
         code = saved_code if live_code is None else live_code
-        if code or live_code is not None:
+        if sync:
+            manager.share(room_id, code)
+            await manager.send_sync(room_id, websocket)
+        elif code or live_code is not None:
             await websocket.send_json({
                 "type": "CODE_UPDATE",
                 "code": code,
@@ -116,6 +121,9 @@ async def websocket_endpoint(
                         else:
                             # Pages refuse this themselves. For old ones: show what is saved.
                             await websocket.send_json({"type": "CODE_UPDATE", "code": kept, "sender": "System"})
+
+                elif msg_type == "EDIT":
+                    await manager.apply_edit(room_id, websocket, data.get("sync"), data.get("update"))
 
                 elif msg_type == "TYPING_UPDATE":
                     # No database here: the sender's next edits wait behind this.

@@ -81,7 +81,8 @@ def get_room(
 def save_code(
     payload: SaveRequest,
     x_room_key: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    manager: ConnectionManager = Depends(get_manager)
 ):
     try:
         RoomService.require_access(db, payload.roomId, x_room_key)
@@ -90,6 +91,9 @@ def save_code(
             raise HTTPException(404, "Room not found")
         
         code = RoomService.clean_code(payload.code)
+        if payload.roomId in manager.shared:
+            # The page's copy may lack what others typed a moment ago.
+            code = manager.get_code(payload.roomId) or ""
         if (room.code or "").strip() == code.strip():
             raise HTTPException(304, "No changes")
         if RoomService.is_too_long(code, room.code or ""):
