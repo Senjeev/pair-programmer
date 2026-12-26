@@ -28,7 +28,7 @@ export async function joinRoom(invite: Invite, username: string): Promise<JoinRe
   return { ok: false, reason: "server" };
 }
 
-export async function saveRoom(roomId: string, key: string | null, username: string, code: string): Promise<"saved" | "invalid" | "server"> {
+export async function saveRoom(roomId: string, key: string | null, username: string, code: string): Promise<"saved" | "invalid" | "long" | "server"> {
   try {
     const res = await fetch(`${BASE}/rooms/save`, {
       method: "POST",
@@ -37,6 +37,7 @@ export async function saveRoom(roomId: string, key: string | null, username: str
     });
     // 304: the server already had this text.
     if (res.ok || res.status === 304) return "saved";
+    if (res.status === 413) return "long";
     return res.status === 404 ? "invalid" : "server";
   } catch {
     return "server";

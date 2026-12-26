@@ -6,6 +6,7 @@ import { RootState } from "../store/store";
 import { setCode, setRoomLimit, setUsers } from "../store/editorSlice";
 import { ConnectionStatus, useWebSocket } from "../hooks/useWebSocket";
 import { saveRoom } from "../lib/roomApi";
+import { MAX_TEXT } from "../lib/textLimit";
 import { Avatar } from "../ui/Avatar";
 import { Icon, IconName, Mark } from "../ui/icons";
 import { useMedia, useTitle } from "../ui/hooks";
@@ -23,6 +24,8 @@ const STATUS: Record<ConnectionStatus, [string, string]> = {
   disconnected: ["Disconnected", "badc"],
   invalid: ["Invite link isn’t valid", "badc"],
 };
+
+const ROOM_HOLDS = `A room holds up to ${MAX_TEXT.toLocaleString("en")} characters.`;
 
 type Open = "invite" | "people" | "seats" | "options" | "leave" | null;
 
@@ -116,7 +119,12 @@ export const Workspace: React.FC = () => {
       setSaveText(`Saved at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`);
       say("Saved");
     } else {
-      say(result === "invalid" ? "Not saved. This invite link isn’t valid any more." : "Not saved. Check your connection and try again.", "alert");
+      say(
+        result === "invalid" ? "Not saved. This invite link isn’t valid any more."
+          : result === "long" ? `Not saved. ${ROOM_HOLDS}`
+          : "Not saved. Check your connection and try again.",
+        "alert"
+      );
     }
   };
   const saveRef = useRef(save);
@@ -202,6 +210,7 @@ export const Workspace: React.FC = () => {
             readOnly={!online}
             phone={phone}
             onEdit={handleEdit}
+            onTooLong={() => say(`Not added. ${ROOM_HOLDS}`, "alert")}
             onTyping={sendTyping}
             onCursor={(line, column) => setCursor({ line, column })}
             onFocusChange={setFocused}

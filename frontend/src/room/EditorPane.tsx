@@ -3,6 +3,7 @@ import Editor, { OnMount } from "@monaco-editor/react";
 import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useDebouncedTyping } from "../hooks/useDebouncedTyping";
 import { applyRemoteChange } from "../lib/applyRemoteChange";
+import { isNearLimit, isTooLong } from "../lib/textLimit";
 import { useTheme } from "../ui/theme";
 import { EditMarks } from "./editMarks";
 import { defineThemes } from "./monacoThemes";
@@ -21,6 +22,8 @@ interface EditorPaneProps {
   readOnly: boolean;
   phone: boolean;
   onEdit: (code: string) => void;
+  /** An edit would have made the text too long. It has been taken back. */
+  onTooLong: () => void;
   onTyping: (typing: boolean) => void;
   onCursor: (line: number, column: number) => void;
   onFocusChange: (focused: boolean) => void;
@@ -34,6 +37,8 @@ const EditorPane = forwardRef<EditorHandle, EditorPaneProps>((props, ref) => {
   const editorRef = useRef<any>(null);
   const marksRef = useRef<EditMarks | null>(null);
   const applyingRemoteRef = useRef(false);
+  // The last text that was not too long. This is what the others have.
+  const textRef = useRef(code);
   const callbacks = useRef(props);
   callbacks.current = props;
   const [theme] = useTheme();
@@ -63,6 +68,7 @@ const EditorPane = forwardRef<EditorHandle, EditorPaneProps>((props, ref) => {
       try {
         const applied = applyRemoteChange(editorRef.current, text);
         if (!applied) return null;
+        textRef.current = applied.text;
         if (applied.lines && from) marksRef.current?.show(from, applied.lines[0], applied.lines[1]);
         return { text: applied.text, line: applied.lines && applied.lines[1] };
       } finally {
@@ -91,8 +97,37 @@ const EditorPane = forwardRef<EditorHandle, EditorPaneProps>((props, ref) => {
     editor.onDidContentSizeChange(reportLines);
     editor.onDidFocusEditorText(() => callbacks.current.onFocusChange(true));
     editor.onDidBlurEditorText(() => callbacks.current.onFocusChange(false));
+    textRef.current = editor.getValue();
+
+    let takingBack = false;
+    /** The editor cannot be changed while it reports a change, so this runs right after. */
+    const takeBack = (wasUndo: boolean) => {
+      takingBack = false;
+      const model = editor.getModel() as any;
+      if (!model) return;
+      applyingRemoteRef.current = true; // the others must not hear of this
+      try {
+        if (wasUndo) model.redo();
+        else model.undo();
+        // Normally nothing is left to do.
+        applyRemoteChange(editor, textRef.current);
+      } finally {
+        applyingRemoteRef.current = false;
+      }
+      callbacks.current.onTooLong();
+    };
     editor.onDidChangeModelContent((e) => {
       if (applyingRemoteRef.current) return;
+      const text = editor.getValue();
+      if (isTooLong(text, textRef.current)) {
+        if (!takingBack) Promise.resolve().then(() => takeBack(e.isUndoing));
+        takingBack = true;
+        return;
+      }
+      textRef.current = text;
+      // Each letter becomes an undo step of its own, or taking one back would
+      // take back the whole word.
+      if (isNearLimit(text)) Promise.resolve().then(() => editor.pushUndoStop());
       // Lines you changed yourself are no longer theirs.
       e.changes.forEach((c) => marksRef.current?.clear(c.range.startLineNumber, c.range.startLineNumber + c.text.split("\n").length - 1));
     });
@@ -102,6 +137,8 @@ const EditorPane = forwardRef<EditorHandle, EditorPaneProps>((props, ref) => {
   const handleChange = useCallback((value: string | undefined) => {
     // Someone else's change: sending it back would loop.
     if (applyingRemoteRef.current) return;
+    // Too long: about to be taken back.
+    if ((value ?? "") !== textRef.current) return;
     callbacks.current.onEdit(value ?? "");
     if (editorRef.current) handleEdit(editorRef.current);
   }, [handleEdit]);
