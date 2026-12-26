@@ -142,6 +142,21 @@ test("leaving before the connection is open sends nothing", () => {
   expect(last().sent).toEqual([]);
 });
 
+test.each([[4403, "full"], [4404, "invalid"]])("believes a refusal at once, without the close (%i)", (code, status) => {
+  const { result } = open();
+  expect(last().url).toContain("?refusals=1");
+  const socket = last();
+  act(() => socket.message({ type: "REFUSED", code }));
+  expect(result.current.status).toBe(status);
+  expect(socket.readyState).toBe(3);
+  act(() => socket.fail()); // much later, as a plain break
+  act(() => { jest.advanceTimersByTime(600000); });
+  expect(result.current.status).toBe(status);
+  expect(FakeSocket.all).toHaveLength(1);
+  act(() => result.current.reconnect());
+  expect(FakeSocket.all).toHaveLength(2);
+});
+
 test("a full room is not tried again by itself, but can be", () => {
   const { result } = open();
   act(() => last().fail(4403));

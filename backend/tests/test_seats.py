@@ -122,6 +122,18 @@ def test_a_refused_newcomer_sees_and_changes_nothing(client, room_id):
         assert [u["username"] for u in next_list(ann)["users"]] == ["ann"]
 
 
+def test_the_reason_comes_as_a_message(client, room_id):
+    """The host does not pass on the server's close code."""
+    add_room(room_id, {"ann": 1}, limit=1)
+    with client.websocket_connect(f"/ws/{room_id}/dan?refusals=1") as dan:
+        assert dan.receive_json() == {"type": "REFUSED", "code": FULL}
+        with pytest.raises(WebSocketDisconnect) as closed:
+            dan.receive_json()
+    assert closed.value.code == FULL
+    with client.websocket_connect(f"/ws/{room_id}/ann?refusals=1") as ann:
+        assert ann.receive_json()["type"] == "CODE_UPDATE"
+
+
 def test_a_room_over_its_limit_from_before_does_not_let_more_in(client, room_id):
     add_room(room_id, {"ann": 60, "ben": 60, "cat": 9000}, limit=2)
     assert join(client, room_id, "dan") == 403

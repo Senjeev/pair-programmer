@@ -38,6 +38,16 @@ async def _check_access(websocket: WebSocket, room_id: str) -> bool:
     return await asyncio.to_thread(_may_enter, room_id, key)
 
 
+async def _refuse(websocket: WebSocket, code: int):
+    if websocket.client_state != WebSocketState.CONNECTED:
+        return
+    # Render does not pass our close code on: the page only sees a break, 20 seconds
+    # later. Pages from before this message would take it for being let in.
+    if "refusals" in websocket.query_params:
+        await websocket.send_json({"type": "REFUSED", "code": code})
+    await websocket.close(code=code)
+
+
 @router.websocket("/ws/{room_id}/{username:path}")  # a name may contain a slash
 async def websocket_endpoint(
     websocket: WebSocket, 
@@ -48,15 +58,14 @@ async def websocket_endpoint(
     try:
         await websocket.accept()
         if not await _check_access(websocket, room_id):
-            if websocket.client_state == WebSocketState.CONNECTED:
-                await websocket.close(code=INVALID_LINK_CODE)
+            await _refuse(websocket, INVALID_LINK_CODE)
             return
         # Before connecting: someone who is refused must not receive any code.
         async with manager.db_lock(room_id):
             connected = {u["username"] for u in RoomService.active_user_objs(manager, room_id)}
             has_seat = await asyncio.to_thread(RoomService.enter_room, room_id, username, connected)
         if not has_seat:
-            await websocket.close(code=ROOM_FULL_CODE)
+            await _refuse(websocket, ROOM_FULL_CODE)
             return
         await manager.connect(room_id, websocket, username)
     except Exception:

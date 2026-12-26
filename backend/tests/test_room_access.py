@@ -154,6 +154,17 @@ def test_silent_socket_is_closed_after_the_timeout(client, room_id, monkeypatch,
     assert closed.value.code == 4404
 
 
+@pytest.mark.parametrize("exists", [True, False], ids=["protected room", "missing room"])
+def test_pages_that_ask_get_the_reason_as_a_message(client, room_id, exists):
+    room = new_room(client)[0] if exists else room_id
+    with client.websocket_connect(f"/ws/{room}/eve?refusals=1") as ws:
+        ws.send_text(join_message("wrong"))
+        assert ws.receive_json() == {"type": "REFUSED", "code": 4404}
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 4404
+
+
 def test_waiting_socket_is_outside_the_room_until_it_sends_the_key(client):
     room, key = new_room(client)
     with client.websocket_connect(f"/ws/{room}/ann") as ann:
