@@ -92,6 +92,8 @@ def save_code(
         code = RoomService.clean_code(payload.code)
         if (room.code or "").strip() == code.strip():
             raise HTTPException(304, "No changes")
+        if RoomService.is_too_long(code, room.code or ""):
+            raise HTTPException(413, "The code is too long")
 
         room.code = code
         room.name = payload.username

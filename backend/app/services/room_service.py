@@ -13,6 +13,8 @@ from app.models.room import Room, RoomKey
 logger = logging.getLogger(__name__)
 
 AUTOSAVE_INTERVAL_SECONDS = 5
+# Characters in a room. The page has the same limit (textLimit.ts).
+MAX_CODE_LENGTH = 100_000
 
 class RoomService:
 
@@ -128,6 +130,34 @@ class RoomService:
     def clean_code(code: str) -> str:
         """Drop NULs (PostgreSQL rejects them) and replace lone surrogates (not valid UTF-8)."""
         return code.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+    @staticmethod
+    def code_length(code: str) -> int:
+        """A line end counts as one character. Browsers on Windows send two."""
+        return len(code) - code.count("\r\n")
+
+    @staticmethod
+    def is_too_long(code: str, current: str) -> bool:
+        """Rooms that are longer already, from before the limit, can only shrink."""
+        return RoomService.code_length(code) > max(MAX_CODE_LENGTH, RoomService.code_length(current))
+
+    @staticmethod
+    def read_code(room_id: str) -> str:
+        with SessionLocal() as db:
+            return db.query(Room.code).filter(Room.id == room_id).scalar() or ""
+
+    @staticmethod
+    async def refused_code(room_id: str, code: str, manager):
+        """None if the code may replace the room's code, else the code that stays."""
+        if not RoomService.is_too_long(code, ""):
+            return None  # nearly always: no need to know the current code
+        current = manager.get_code(room_id)
+        if current is None:  # nobody has edited since the room was opened
+            async with manager.db_lock(room_id):
+                saved = await asyncio.to_thread(RoomService.read_code, room_id)
+            live = manager.get_code(room_id)  # someone may have edited meanwhile
+            current = saved if live is None else live
+        return current if RoomService.is_too_long(code, current) else None
 
     @staticmethod
     def write_code(room_id: str, code: str):

@@ -94,7 +94,13 @@ async def websocket_endpoint(
                 if msg_type == "CODE_UPDATE":
                     code = data.get("code", "")
                     if isinstance(code, str):  # this gets saved to a text column
-                        await manager.broadcast_code(room_id, RoomService.clean_code(code), websocket)
+                        code = RoomService.clean_code(code)
+                        kept = await RoomService.refused_code(room_id, code, manager)
+                        if kept is None:
+                            await manager.broadcast_code(room_id, code, websocket)
+                        else:
+                            # Pages refuse this themselves. For old ones: show what is saved.
+                            await websocket.send_json({"type": "CODE_UPDATE", "code": kept, "sender": "System"})
 
                 elif msg_type == "TYPING_UPDATE":
                     # No database here: the sender's next edits wait behind this.
