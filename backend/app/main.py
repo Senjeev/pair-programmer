@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import PREVIEW_ORIGIN, settings
 from app.core.database import engine, Base
 from app.routers import rooms, autocomplete, websockets
 from app.services.room_service import RoomService
@@ -32,8 +33,8 @@ app = FastAPI(title="Pair Programming App", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.allowed_origins,
+    allow_origin_regex=PREVIEW_ORIGIN,
     allow_methods=["*"],
     allow_headers=["*"],
 )

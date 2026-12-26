@@ -4,8 +4,10 @@ const BASE = process.env.REACT_APP_BACKEND_HTTP;
 
 export type JoinResult = { ok: true; limit: number } | { ok: false; reason: "taken" | "full" | "invalid" | "server" };
 
-export async function createRoom(username: string, limit: number): Promise<{ roomId: string; key: string }> {
+/** "limit": too many new rooms from this network. Throws when anything else goes wrong. */
+export async function createRoom(username: string, limit: number): Promise<{ roomId: string; key: string } | "limit"> {
   const res = await fetch(`${BASE}/rooms?username=${encodeURIComponent(username)}&limit=${limit}`, { method: "POST" });
+  if (res.status === 429) return "limit";
   if (!res.ok) throw new Error(`create: ${res.status}`);
   return res.json();
 }

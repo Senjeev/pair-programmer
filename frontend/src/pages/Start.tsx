@@ -36,7 +36,7 @@ export const Start: React.FC = () => {
   const [link, setLink] = useState("");
   const [nameError, setNameError] = useState("");
   const [linkError, setLinkError] = useState("");
-  const [problem, setProblem] = useState<"" | "create" | "full" | "server">("");
+  const [problem, setProblem] = useState<"" | "create" | "limit" | "full" | "server">("");
   const nameRef = useRef<HTMLInputElement>(null);
   const linkRef = useRef<HTMLInputElement>(null);
 
@@ -46,6 +46,10 @@ export const Start: React.FC = () => {
   const create = async (username: string) => {
     try {
       const room = await createRoom(username, seats);
+      if (room === "limit") {
+        setProblem("limit");
+        return setBusy(false);
+      }
       enterRoom({ roomId: room.roomId, key: room.key }, username, seats);
     } catch {
       setProblem("create");
@@ -101,6 +105,7 @@ export const Start: React.FC = () => {
             <form noValidate onSubmit={submit}>
               <div role="alert" className="note-slot">
                 {problem === "create" && <Problem title="The room wasn’t created.">Check your connection and try again.</Problem>}
+                {problem === "limit" && <Problem title="Too many new rooms.">Many rooms were created from your network in the last hour. Try again later. You can still join rooms.</Problem>}
                 {problem === "full" && <Problem title="This room is full.">Someone inside can add a seat. Then try again.</Problem>}
                 {problem === "server" && <Problem title="We couldn’t reach the room.">Check your connection and try again.</Problem>}
               </div>

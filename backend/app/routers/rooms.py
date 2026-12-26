@@ -1,12 +1,14 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.room import Room
 from app.schemas.schemas import CreateRoomResponse, RoomResponse, SaveRequest
+from app.services.rate_limit import room_limit, visitor
 from app.services.room_service import RoomService
 from app.services.websocket_manager import ConnectionManager, get_manager
 router = APIRouter()
@@ -14,14 +16,26 @@ logger = logging.getLogger(__name__)
 
 @router.post("/rooms", response_model=CreateRoomResponse)
 def create_room(
+    response: Response,
     username: str = Query(...),
     roomId: Optional[str] = Query(None),
     limit: int = Query(..., ge=1, le=10),
+    origin: Optional[str] = Header(None),
+    cf_connecting_ip: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ):
     # Only old pages choose the ID. Refused whether or not that room exists.
     if roomId is not None:
         raise HTTPException(400, "This page is out of date. Reload it to create a room.")
+    # The CORS rules only hide the answer from other websites. The room would exist.
+    if origin is not None and not settings.allows_origin(origin):
+        raise HTTPException(403, "This website may not create rooms.")
+    who = visitor(cf_connecting_ip)
+    if who is not None:
+        left = room_limit.take(who, settings.ROOMS_PER_HOUR)
+        if left is None:
+            raise HTTPException(429, "Too many new rooms from this network. Try again later.")
+        response.headers["RateLimit-Remaining"] = str(left)
     try:
         room, key = RoomService.create_room(db, username, limit)
         return CreateRoomResponse(
