@@ -5,9 +5,8 @@ const BACKEND_WS_BASE = process.env.REACT_APP_BACKEND_HTTP || "ws://localhost:80
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "invalid" | "full";
 
-// Close code the server uses for a wrong or missing key and for no such room.
-const INVALID_LINK_CODE = 4404;
-const ROOM_FULL_CODE = 4403;
+// Why the server refuses: a wrong or missing key or no such room, or no seat.
+const REFUSALS: Record<number, ConnectionStatus> = { 4404: "invalid", 4403: "full" };
 
 // Waits between tries, in ms. After the last one the user has to ask for more.
 export const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000];
@@ -28,7 +27,7 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
   useEffect(() => {
     if (!roomId || !username) return;
 
-    const url = `${BACKEND_WS_BASE}/ws/${encodeURIComponent(roomId)}/${encodeURIComponent(username)}`;
+    const url = `${BACKEND_WS_BASE}/ws/${encodeURIComponent(roomId)}/${encodeURIComponent(username)}?refusals=1`;
     let stopped = false;
     let failures = 0;
     let timer: number | undefined;
@@ -44,11 +43,17 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
 
       ws.onmessage = (ev: MessageEvent) => {
         if (!isCurrent()) return;
-        // The server sends nothing until it has let us in.
-        failures = 0;
-        setStatus("connected");
         try {
           const msg: WsMessage = JSON.parse(ev.data);
+          if (msg.type === "REFUSED") {
+            // The close that follows can arrive much later, without its code.
+            wsRef.current = null;
+            ws.close();
+            return setStatus(REFUSALS[msg.code] ?? "disconnected");
+          }
+          // Anything else is only sent once we are in.
+          failures = 0;
+          setStatus("connected");
           if (msg.type === "CODE_UPDATE") handlerRef.current.onCode?.(msg.code, msg.sender);
           if (msg.type === "USER_UPDATE") handlerRef.current.onUsers?.(msg.users, msg.limit);
         } catch (err) {
@@ -59,8 +64,7 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
       ws.onclose = (ev: CloseEvent) => {
         if (!isCurrent()) return;
         wsRef.current = null;
-        if (ev.code === INVALID_LINK_CODE) return setStatus("invalid");
-        if (ev.code === ROOM_FULL_CODE) return setStatus("full");
+        if (REFUSALS[ev.code]) return setStatus(REFUSALS[ev.code]);
         retry();
       };
     };
