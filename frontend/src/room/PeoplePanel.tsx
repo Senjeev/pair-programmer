@@ -14,16 +14,17 @@ interface PeopleListProps {
 
 const describe = (p: Person, line?: number) => {
   if (p.me) return "you";
-  if (!p.here) return "left, seat kept";
+  if (!p.here) return "left";
   if (p.typing) return "typing";
   return line ? `last changed line ${line}` : "here";
 };
 
 export const PeopleList: React.FC<PeopleListProps> = ({ people, seats, lines, onInvite, onSeats }) => {
-  const open = Math.max(0, seats - people.length);
+  const taken = people.filter((p) => p.here).length;
+  const open = Math.max(0, seats - taken);
   return (
     <>
-      <h2>People <small>{people.length} of {seats} seats taken</small></h2>
+      <h2>People <small>{taken} of {seats} seats taken</small></h2>
       <ul className="plist">
         {people.map((p) => (
           <li key={p.name} className={`pc${p.colour}`}>

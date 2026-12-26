@@ -3,17 +3,18 @@ import { User, WsMessage } from "../types";
 
 const BACKEND_WS_BASE = process.env.REACT_APP_BACKEND_HTTP || "ws://localhost:8000";
 
-export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "invalid";
+export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "invalid" | "full";
 
 // Close code the server uses for a wrong or missing key and for no such room.
 const INVALID_LINK_CODE = 4404;
+const ROOM_FULL_CODE = 4403;
 
 // Waits between tries, in ms. After the last one the user has to ask for more.
 export const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000];
 
 interface Handlers {
   onCode?: (code: string, sender: string) => void;
-  onUsers?: (users: User[]) => void;
+  onUsers?: (users: User[], seats?: number) => void;
 }
 
 export function useWebSocket(roomId: string | null, username: string | null, roomKey: string | null, handlers: Handlers = {}) {
@@ -49,7 +50,7 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
         try {
           const msg: WsMessage = JSON.parse(ev.data);
           if (msg.type === "CODE_UPDATE") handlerRef.current.onCode?.(msg.code, msg.sender);
-          if (msg.type === "USER_UPDATE") handlerRef.current.onUsers?.(msg.users);
+          if (msg.type === "USER_UPDATE") handlerRef.current.onUsers?.(msg.users, msg.limit);
         } catch (err) {
           if (process.env.NODE_ENV === "development") console.error("ws message error", err);
         }
@@ -59,6 +60,7 @@ export function useWebSocket(roomId: string | null, username: string | null, roo
         if (!isCurrent()) return;
         wsRef.current = null;
         if (ev.code === INVALID_LINK_CODE) return setStatus("invalid");
+        if (ev.code === ROOM_FULL_CODE) return setStatus("full");
         retry();
       };
     };

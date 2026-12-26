@@ -141,3 +141,21 @@ test("leaving before the connection is open sends nothing", () => {
   unmount();
   expect(last().sent).toEqual([]);
 });
+
+test("a full room is not tried again by itself, but can be", () => {
+  const { result } = open();
+  act(() => last().fail(4403));
+  act(() => { jest.advanceTimersByTime(600000); });
+  expect(result.current.status).toBe("full");
+  expect(FakeSocket.all).toHaveLength(1);
+  act(() => result.current.reconnect());
+  expect(FakeSocket.all).toHaveLength(2);
+  expect(result.current.status).toBe("reconnecting");
+});
+
+test("passes on the people and the number of seats", () => {
+  const onUsers = jest.fn();
+  open({ onUsers });
+  act(() => last().message({ type: "USER_UPDATE", users: [{ username: "Maya" }], limit: 4 }));
+  expect(onUsers).toHaveBeenLastCalledWith([{ username: "Maya" }], 4);
+});

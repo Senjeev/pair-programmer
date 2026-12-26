@@ -255,6 +255,8 @@ Rooms created before keys were added have none. They stay unprotected and open b
 ### 9.2. Creating and joining
 * A name needs at least 3 characters to create a room or join from `/start`. The invite page also accepts shorter names, so people who already have one can come back.
 * A room has 1 to 10 seats. Seats can be added later, but not taken away.
+* Who leaves can come back under the same name. If the room is full and someone new wants in, the person who has been gone longest gives up the seat, but not in the first two minutes after leaving.
+* A name has at most 50 characters.
 * A full room, a name that is in use and a link that isn't valid each get their own message.
 * The key stays in the part of the address after `#`, which browsers do not send to a server.
 

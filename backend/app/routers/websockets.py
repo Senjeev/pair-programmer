@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 KEY_TIMEOUT_SECONDS = 10
 MAX_JOIN_LENGTH = 1024
 INVALID_LINK_CODE = 4404
+ROOM_FULL_CODE = 4403
 
 
 def _may_enter(room_id: str, key) -> bool:
@@ -37,7 +38,7 @@ async def _check_access(websocket: WebSocket, room_id: str) -> bool:
     return await asyncio.to_thread(_may_enter, room_id, key)
 
 
-@router.websocket("/ws/{room_id}/{username}")
+@router.websocket("/ws/{room_id}/{username:path}")  # a name may contain a slash
 async def websocket_endpoint(
     websocket: WebSocket, 
     room_id: str, 
@@ -50,6 +51,13 @@ async def websocket_endpoint(
             if websocket.client_state == WebSocketState.CONNECTED:
                 await websocket.close(code=INVALID_LINK_CODE)
             return
+        # Before connecting: someone who is refused must not receive any code.
+        async with manager.db_lock(room_id):
+            connected = {u["username"] for u in RoomService.active_user_objs(manager, room_id)}
+            has_seat = await asyncio.to_thread(RoomService.enter_room, room_id, username, connected)
+        if not has_seat:
+            await websocket.close(code=ROOM_FULL_CODE)
+            return
         await manager.connect(room_id, websocket, username)
     except Exception:
         logger.exception(f"Failed to connect websocket for {username}")
@@ -59,9 +67,7 @@ async def websocket_endpoint(
     try:
 
         async with manager.db_lock(room_id):
-            saved_code = await asyncio.to_thread(
-                RoomService.mark_user_online, room_id, username
-            )
+            saved_code = await asyncio.to_thread(RoomService.read_code, room_id)
 
         # The live copy wins even when empty: someone may have cleared the editor.
         live_code = manager.get_code(room_id)
@@ -105,7 +111,7 @@ async def websocket_endpoint(
                 elif msg_type == "TYPING_UPDATE":
                     # No database here: the sender's next edits wait behind this.
                     if await manager.set_typing(room_id, websocket, bool(data.get("typing", False))):
-                        await RoomService.send_user_list(room_id, manager, use_known_names=True)
+                        await RoomService.send_user_list(room_id, manager, use_known_members=True)
                 
                 elif msg_type == "USER_UPDATE":
                      await RoomService.send_user_list(room_id, manager)

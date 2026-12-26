@@ -70,6 +70,11 @@ test("too many new rooms: says so instead of blaming the connection", async () =
   await screen.findByText("inside the room");
 });
 
+test("a name has at most 50 characters", () => {
+  open("/start");
+  expect(screen.getByLabelText("Your name")).toHaveAttribute("maxlength", "50");
+});
+
 test("joining sends the key in a header, never in an address", async () => {
   fetchMock.mockResolvedValue(answer(200, { limit: 3 }));
   open("/start?mode=join");

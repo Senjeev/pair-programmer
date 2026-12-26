@@ -23,6 +23,7 @@ const STATUS: Record<ConnectionStatus, [string, string]> = {
   reconnecting: ["Reconnecting…", "warnc"],
   disconnected: ["Disconnected", "badc"],
   invalid: ["Invite link isn’t valid", "badc"],
+  full: ["Room is full", "badc"],
 };
 
 const ROOM_HOLDS = `A room holds up to ${MAX_TEXT.toLocaleString("en")} characters.`;
@@ -85,11 +86,11 @@ export const Workspace: React.FC = () => {
         setLines((old) => ({ ...old, [from.name]: line }));
       }
     },
-    onUsers: (next) => {
+    onUsers: (next, limit) => {
       const before = users.filter((u) => u.online).map((u) => u.username);
       const joined = next.filter((u) => u.online && u.username !== username && before.indexOf(u.username) < 0);
       if (before.length && joined.length) say(`${joined.map((u) => u.username).join(", ")} joined`, "people");
-      dispatch(setUsers({ users: next }));
+      dispatch(setUsers({ users: next, limit }));
     },
   });
   const online = status === "connected";
@@ -231,10 +232,25 @@ export const Workspace: React.FC = () => {
               <LinkBox {...link} />
             </section>
           )}
-          {!entered && status !== "invalid" && (
+          {!entered && status !== "invalid" && status !== "full" && (
             <div className="cover">
               <div className="skel" aria-hidden="true">{[38, 52, 30, 0, 44, 60, 36, 48].map((w, i) => <i key={i} style={{ width: `${w}%`, visibility: w ? undefined : "hidden" }} />)}</div>
               <span className="sr" role="status">Opening the room</span>
+            </div>
+          )}
+          {status === "full" && (
+            <div className="cover">
+              <div className="cover-b">
+                <h2>{entered ? "Someone else has your seat now" : "This room is full"}</h2>
+                <p>
+                  {entered && "You were away for a while, and the room is full. You can still copy the code you had. "}
+                  Someone inside can add a seat. Or wait until someone leaves: their seat is free two minutes later.
+                </p>
+                <div className="acts">
+                  {entered && <CopyButton text={code} label="Copy code" />}
+                  <button type="button" className="btn btn-primary" onClick={reconnect}>Try again</button>
+                </div>
+              </div>
             </div>
           )}
           {status === "invalid" && (

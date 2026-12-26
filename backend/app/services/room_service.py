@@ -4,7 +4,8 @@ import hmac
 import json
 import logging
 import secrets
-from typing import List
+import time
+from typing import Collection, List, Tuple
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
@@ -15,6 +16,10 @@ logger = logging.getLogger(__name__)
 AUTOSAVE_INTERVAL_SECONDS = 5
 # Characters in a room. The page has the same limit (textLimit.ts).
 MAX_CODE_LENGTH = 100_000
+MAX_NAME_LENGTH = 50
+# Who left keeps the seat this long. A page that loses its connection tries to
+# come back for about 75 seconds.
+SEAT_KEPT_SECONDS = 120
 
 class RoomService:
 
@@ -31,7 +36,7 @@ class RoomService:
         key = secrets.token_urlsafe(32)
         room = Room(
             id=secrets.token_hex(8),
-            users=[{"username": username, "online": True}],
+            users=[{"username": username, "online": True, "seen": time.time()}],
             limit=limit
         )
         db.add(room)
@@ -57,28 +62,55 @@ class RoomService:
             raise HTTPException(404, "Room not found")
 
     @staticmethod
-    def join_room(db: Session, room_id: str, username: str, manager):
-        # Only a live connection blocks a name: the stored flag can stick after a crash.
-        if any(u["username"] == username for u in RoomService.active_user_objs(manager, room_id)):
-            raise HTTPException(409, "User already online")
+    def take_seat(room: Room, username: str, connected: Collection[str]) -> bool:
+        """Give someone a seat, or return False when the room is full. Lock the row first.
 
-        # Lock the row: the member list is read, changed and written back.
-        room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
-
-        if not room:
-
-            raise HTTPException(404, "Room does not exist")
-
+        Members come back with their name. For someone new in a full room, those
+        who have been gone longest give up their seats.
+        """
         # By name, because older versions stored some members more than once.
         members = {}
         for u in room.users or []:
             members.setdefault(u["username"], dict(u))
 
-        if len(members) >= room.limit and username not in members:
-            raise HTTPException(403, "Room is full")
+        now = time.time()
+        if username not in members:
+            missing = len(members) + 1 - room.limit
+            if missing > 0:
+                # Entries from before have no time: gone for long.
+                gone = [
+                    m for m in members.values()
+                    if m["username"] not in connected and now - m.get("seen", 0) >= SEAT_KEPT_SECONDS
+                ]
+                if len(gone) < missing:
+                    return False
+                for m in sorted(gone, key=lambda m: m.get("seen", 0))[:missing]:
+                    del members[m["username"]]
 
-        members.setdefault(username, {"username": username})["online"] = True
+        members.setdefault(username, {"username": username}).update(online=True, seen=now)
         room.users = list(members.values())
+        return True
+
+    @staticmethod
+    def is_name_too_long(room: Room, username: str) -> bool:
+        """Members from before the limit keep their names."""
+        return len(username) > MAX_NAME_LENGTH and all(u["username"] != username for u in room.users or [])
+
+    @staticmethod
+    def join_room(db: Session, room_id: str, username: str, manager):
+        connected = {u["username"] for u in RoomService.active_user_objs(manager, room_id)}
+        # Only a live connection blocks a name: the stored flag can stick after a crash.
+        if username in connected:
+            raise HTTPException(409, "User already online")
+
+        # Lock the row: the member list is read, changed and written back.
+        room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
+        if not room:
+            raise HTTPException(404, "Room does not exist")
+        if RoomService.is_name_too_long(room, username):
+            raise HTTPException(422, "The name is too long")
+        if not RoomService.take_seat(room, username, connected):
+            raise HTTPException(403, "Room is full")
 
         db.commit()
         db.refresh(room)
@@ -89,21 +121,14 @@ class RoomService:
     # serving (and writing back) an outdated copy of the room.
 
     @staticmethod
-    def mark_user_online(room_id: str, username: str) -> str:
-        """Add or update the member of an existing room. Returns its saved code."""
+    def enter_room(room_id: str, username: str, connected: Collection[str]) -> bool:
+        """Take a seat for a live connection. False when there is none."""
         with SessionLocal() as db:
             room = db.query(Room).filter(Room.id == room_id).with_for_update().one()
-
-            users = [dict(u) for u in room.users or []]
-            existing = next((u for u in users if u.get("username") == username), None)
-            if existing:
-                existing["online"] = True
-            else:
-                users.append({"username": username, "online": True})
-            room.users = users
-            code = room.code or ""
+            if RoomService.is_name_too_long(room, username) or not RoomService.take_seat(room, username, connected):
+                return False
             db.commit()
-            return code
+            return True
 
     @staticmethod
     def mark_user_offline(room_id: str, username: str):
@@ -117,14 +142,16 @@ class RoomService:
                 if u.get("username") == username:
                     u["online"] = False
                     u["typing"] = False
+                    u["seen"] = time.time()
             room.users = users
             db.commit()
 
     @staticmethod
-    def get_usernames(room_id: str) -> List[str]:
+    def get_members(room_id: str) -> Tuple[List[str], int]:
+        """Everyone with a seat, and the number of seats."""
         with SessionLocal() as db:
             room = db.query(Room).filter(Room.id == room_id).first()
-            return [u["username"] for u in (room.users or [])] if room else []
+            return ([u["username"] for u in (room.users or [])], room.limit) if room else ([], 0)
 
     @staticmethod
     def clean_code(code: str) -> str:
@@ -212,14 +239,15 @@ class RoomService:
             return []
 
     @staticmethod
-    async def send_user_list(room_id: str, manager, use_known_names: bool = False):
+    async def send_user_list(room_id: str, manager, use_known_members: bool = False):
         try:
-            usernames = manager.member_names.get(room_id) if use_known_names else None
-            if usernames is None:
+            members = manager.members.get(room_id) if use_known_members else None
+            if members is None:
                 async with manager.db_lock(room_id):
-                    usernames = await asyncio.to_thread(RoomService.get_usernames, room_id)
+                    members = await asyncio.to_thread(RoomService.get_members, room_id)
                 if room_id in manager.active_connections:
-                    manager.member_names[room_id] = usernames
+                    manager.members[room_id] = members
+            usernames, limit = members
 
             # Read after the database call, so the list we send is current.
             active_users = RoomService.active_user_objs(manager, room_id)
@@ -235,7 +263,7 @@ class RoomService:
                     })
 
             final_list = active_users + offline_users
-            msg = json.dumps({"type": "USER_UPDATE", "users": final_list})
+            msg = json.dumps({"type": "USER_UPDATE", "users": final_list, "limit": limit})
             async with manager._get_lock(room_id):
                 sockets = [c["socket"] for c in manager.active_connections.get(room_id, [])]
 

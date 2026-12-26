@@ -163,14 +163,14 @@ def next_users(ws):
 def slow_names(monkeypatch):
     """A far-away database: every read of the member names takes a while."""
     reads = []
-    original = RoomService.get_usernames
+    original = RoomService.get_members
 
     def slow(room_id):
         reads.append(room_id)
         time.sleep(0.2)
         return original(room_id)
 
-    monkeypatch.setattr(RoomService, "get_usernames", staticmethod(slow))
+    monkeypatch.setattr(RoomService, "get_members", staticmethod(slow))
     return reads
 
 
@@ -229,11 +229,11 @@ def test_an_empty_room_leaves_no_names_in_memory(client, room_id):
     create(client, room_id, "ann")
     with client.websocket_connect(f"/ws/{room_id}/ann") as ann:
         next_users(ann)
-        assert manager_instance.member_names[room_id] == ["ann"]
+        assert manager_instance.members[room_id] == (["ann"], 5)
         leave(ann, room_id, "ann")
-        eventually(lambda: room_id not in manager_instance.member_names)
+        eventually(lambda: room_id not in manager_instance.members)
         time.sleep(0.3)  # the last list is sent after leaving
-        assert room_id not in manager_instance.member_names
+        assert room_id not in manager_instance.members
 
 
 def test_saying_goodbye_frees_the_name_before_the_connection_closes(client, room_id):

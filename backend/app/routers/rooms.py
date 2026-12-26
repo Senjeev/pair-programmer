@@ -1,6 +1,6 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -9,7 +9,7 @@ from app.core.database import get_db
 from app.models.room import Room
 from app.schemas.schemas import CreateRoomResponse, RoomResponse, SaveRequest
 from app.services.rate_limit import room_limit, visitor
-from app.services.room_service import RoomService
+from app.services.room_service import MAX_NAME_LENGTH, RoomService
 from app.services.websocket_manager import ConnectionManager, get_manager
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 @router.post("/rooms", response_model=CreateRoomResponse)
 def create_room(
     response: Response,
-    username: str = Query(...),
+    username: str = Query(..., max_length=MAX_NAME_LENGTH),
     roomId: Optional[str] = Query(None),
     limit: int = Query(..., ge=1, le=10),
     origin: Optional[str] = Header(None),
@@ -113,9 +113,11 @@ def save_code(
 @router.patch("/rooms/{room_id}/limit")
 def update_room_limit(
     room_id: str,
+    background: BackgroundTasks,
     new_limit: int = Query(..., ge=1, le=10),
     x_room_key: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    manager: ConnectionManager = Depends(get_manager)
 ):
     try:
         RoomService.require_access(db, room_id, x_room_key)
@@ -128,6 +130,7 @@ def update_room_limit(
         room.limit = new_limit
         db.commit()
         db.refresh(room)
+        background.add_task(RoomService.send_user_list, room_id, manager)  # tells the others
         return {"message": "Room limit updated", "limit": new_limit}
     except HTTPException:
         raise
