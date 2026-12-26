@@ -58,6 +58,18 @@ test("a failed create keeps what was typed", async () => {
   expect(screen.getByLabelText("Your name")).toHaveValue("Maya");
 });
 
+test("too many new rooms: says so instead of blaming the connection", async () => {
+  fetchMock.mockResolvedValueOnce(answer(429)).mockResolvedValueOnce(answer(200, { roomId: "abc123", key: KEY }));
+  open("/start");
+  type("Your name", "Maya");
+  press("Create room");
+  await screen.findByText("Too many new rooms.");
+  expect(screen.queryByText(/Check your connection/)).toBeNull();
+  expect(screen.getByLabelText("Your name")).toHaveValue("Maya");
+  press("Create room");
+  await screen.findByText("inside the room");
+});
+
 test("joining sends the key in a header, never in an address", async () => {
   fetchMock.mockResolvedValue(answer(200, { limit: 3 }));
   open("/start?mode=join");

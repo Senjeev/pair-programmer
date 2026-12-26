@@ -37,6 +37,15 @@ cp .env.example .env              # then put your own database address in .env
 uvicorn app.main:app --reload     # runs on http://localhost:8000
 ```
 
+Two more settings are optional. Both have working defaults.
+
+| Setting | What it does | Default |
+| :--- | :--- | :--- |
+| `ROOMS_PER_HOUR` | New rooms per hour from one internet address | `60` |
+| `ALLOWED_ORIGINS` | Websites that may use the server, separated by commas. This replaces the default list, so include every address you need. | The live site and `localhost:3000` |
+
+The limit needs the `CF-Connecting-IP` header, which Cloudflare sets in front of Render. Without it, as on your own computer, rooms are not limited.
+
 ### Frontend
 
 ```bash
@@ -72,6 +81,7 @@ backend/
 │   ├── schemas/
 │   │   └── schemas.py         
 │   ├── services/
+│   │   ├── rate_limit.py      
 │   │   ├── room_service.py    
 │   │   └── websocket_manager.py 
 │   ├── routers/
