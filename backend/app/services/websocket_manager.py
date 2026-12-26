@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional, Set
+from typing import List, Dict, Any, Optional, Set, Tuple
 from weakref import WeakValueDictionary
 from fastapi import WebSocket
 import asyncio
@@ -14,8 +14,9 @@ class ConnectionManager:
         self.latest_code: Dict[str, str] = {}
         # Rooms whose latest_code has not been written to the database yet.
         self.unsaved: Set[str] = set()
-        # Everyone with a seat, by room. Only for rooms with someone connected.
-        self.member_names: Dict[str, List[str]] = {}
+        # Everyone with a seat and the number of seats, by room. Only for rooms
+        # with someone connected.
+        self.members: Dict[str, Tuple[List[str], int]] = {}
         # Weak values: a lock lives exactly as long as someone holds or awaits it.
         self._db_locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
 
@@ -72,7 +73,7 @@ class ConnectionManager:
                 ]
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
-                    self.member_names.pop(room_id, None)
+                    self.members.pop(room_id, None)
                     self._locks.pop(room_id, None)
         except Exception:
             logger.exception("Error during websocket disconnect")
@@ -139,7 +140,7 @@ class ConnectionManager:
 
                 if not self.active_connections[room_id]:
                     self.active_connections.pop(room_id, None)
-                    self.member_names.pop(room_id, None)
+                    self.members.pop(room_id, None)
                     self._locks.pop(room_id, None)
         except Exception:
             logger.exception("Failed to remove dead sockets")

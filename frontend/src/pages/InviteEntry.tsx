@@ -84,7 +84,7 @@ export const InviteEntry: React.FC = () => {
               }}
             >
               <div role="alert" className="note-slot">
-                {problem === "full" && <Problem title="This room is full.">Someone inside can add a seat. If you’ve been here before, use the same name as last time.</Problem>}
+                {problem === "full" && <Problem title="This room is full.">Someone inside can add a seat. Or wait until someone leaves: their seat is free two minutes later. If you were just here, use the same name.</Problem>}
                 {problem === "server" && <Problem title="We couldn’t reach the room.">Check your connection and try again.</Problem>}
               </div>
               <NameField value={name} error={nameError} inputRef={nameRef} onChange={(value) => { setName(value); setNameError(""); }} />

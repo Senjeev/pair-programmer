@@ -106,7 +106,7 @@ export const Start: React.FC = () => {
               <div role="alert" className="note-slot">
                 {problem === "create" && <Problem title="The room wasn’t created.">Check your connection and try again.</Problem>}
                 {problem === "limit" && <Problem title="Too many new rooms.">Many rooms were created from your network in the last hour. Try again later. You can still join rooms.</Problem>}
-                {problem === "full" && <Problem title="This room is full.">Someone inside can add a seat. Then try again.</Problem>}
+                {problem === "full" && <Problem title="This room is full.">Someone inside can add a seat. Or wait until someone leaves: their seat is free two minutes later. If you were just here, use the same name.</Problem>}
                 {problem === "server" && <Problem title="We couldn’t reach the room.">Check your connection and try again.</Problem>}
               </div>
               {joining && (

@@ -1,4 +1,5 @@
 """A returning member keeps one seat, and only a live connection blocks a name."""
+import time
 import uuid
 
 import pytest
@@ -16,9 +17,9 @@ def client():
 
 
 def add_room(members, limit=3):
-    """An old room (no key) with these (name, stored online flag) members."""
+    """An old room (no key) with these (name, stored online flag) members, just seen."""
     room_id = f"room-{uuid.uuid4().hex}"
-    users = [{"username": name, "online": online} for name, online in members]
+    users = [{"username": name, "online": online, "seen": time.time()} for name, online in members]
     with SessionLocal() as db:
         db.add(Room(id=room_id, code="kept", users=users, limit=limit))
         db.commit()

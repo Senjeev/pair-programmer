@@ -31,6 +31,7 @@ export const NameField: React.FC<NameFieldProps> = ({ value, error, onChange, in
         className="input"
         id="name"
         value={value}
+        maxLength={50}
         autoComplete="nickname"
         aria-describedby="name-hint"
         aria-invalid={!!error}
