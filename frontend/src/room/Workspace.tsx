@@ -6,6 +6,7 @@ import { RootState } from "../store/store";
 import { setCode, setRoomLimit, setUsers } from "../store/editorSlice";
 import { ConnectionStatus, useWebSocket } from "../hooks/useWebSocket";
 import { saveRoom } from "../lib/roomApi";
+import { SharedText } from "../lib/sharedText";
 import { MAX_TEXT } from "../lib/textLimit";
 import { Avatar } from "../ui/Avatar";
 import { Icon, IconName, Mark } from "../ui/icons";
@@ -55,6 +56,7 @@ export const Workspace: React.FC = () => {
   const [dismissedAlone, setDismissedAlone] = useState(false);
   const [entered, setEntered] = useState(false);
   const editor = useRef<EditorHandle>(null);
+  const [shared] = useState(() => new SharedText());
 
   useTitle(`Room ${roomId.slice(0, 8)} – Pair Programmer`);
   useVisibleHeight();
@@ -73,19 +75,9 @@ export const Workspace: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const { sendCode, sendTyping, reconnect, status } = useWebSocket(roomId, username, roomKey, {
-    onCode: (text, sender) => {
-      const from = peopleRef.current.filter((p) => p.name === sender && !p.me)[0] ?? null;
-      const shown = editor.current?.receive(text, from);
-      // Store exactly what the editor shows. If they differ, the Editor component
-      // replaces the whole text and the cursor jumps to the end.
-      dispatch(setCode(shown ? shown.text : text));
-      if (shown?.line && from) {
-        const line = shown.line;
-        setLast({ name: from.name, line });
-        setLines((old) => ({ ...old, [from.name]: line }));
-      }
-    },
+  const { sendEdit, sendTyping, reconnect, status } = useWebSocket(roomId, username, roomKey, {
+    onSync: (doc, update, reset) => shared.sync(doc, update, reset),
+    onEdit: (update, sender) => shared.receive(update, sender),
     onUsers: (next, limit) => {
       const before = users.filter((u) => u.online).map((u) => u.username);
       const joined = next.filter((u) => u.online && u.username !== username && before.indexOf(u.username) < 0);
@@ -108,10 +100,17 @@ export const Workspace: React.FC = () => {
     }
   }, [online, say]);
 
-  const handleEdit = useCallback((text: string) => {
-    dispatch(setCode(text));
-    sendCode(text);
-  }, [dispatch, sendCode]);
+  const tooLong = useCallback(() => say(`Not added. ${ROOM_HOLDS}`, "alert"), [say]);
+  shared.onSend = sendEdit;
+  shared.onTooLong = tooLong;
+  useEffect(() => shared.listen(() => { dispatch(setCode(shared.value)); }), [shared, dispatch]);
+
+  const personOf = (name: string) => peopleRef.current.filter((p) => p.name === name && !p.me)[0] ?? null;
+  const handleOthersChange = (name: string, line: number) => {
+    if (!personOf(name)) return;
+    setLast({ name, line });
+    setLines((old) => ({ ...old, [name]: line }));
+  };
 
   const save = async () => {
     if (!online) return;
@@ -207,11 +206,12 @@ export const Workspace: React.FC = () => {
         <main className={`main${online ? "" : " paused"}`}>
           <EditorPane
             ref={editor}
-            code={code}
+            shared={shared}
             readOnly={!online}
             phone={phone}
-            onEdit={handleEdit}
-            onTooLong={() => say(`Not added. ${ROOM_HOLDS}`, "alert")}
+            personOf={personOf}
+            onOthersChange={handleOthersChange}
+            onTooLong={tooLong}
             onTyping={sendTyping}
             onCursor={(line, column) => setCursor({ line, column })}
             onFocusChange={setFocused}

@@ -26,6 +26,7 @@ class FakeSocket {
     this.onclose?.({ code });
   }
 }
+const SYNC = { type: "SYNC", doc: "d", sync: 1, reset: false, update: "AAA=" };
 const last = () => FakeSocket.all[FakeSocket.all.length - 1];
 
 beforeEach(() => {
@@ -39,7 +40,7 @@ const open = (handlers = {}) => {
   const view = renderHook(() => useWebSocket("room", "Maya", "secret", handlers));
   act(() => {
     last().onopen?.();
-    last().message({ type: "USER_UPDATE", users: [] });
+    last().message(SYNC);
   });
   return view;
 };
@@ -51,11 +52,40 @@ test("sends the key first and never in the address", () => {
   expect(result.current.status).toBe("connected");
 });
 
+test("is connected only once the text is here", () => {
+  const onSync = jest.fn(), onEdit = jest.fn(), onUsers = jest.fn();
+  const { result } = renderHook(() => useWebSocket("room", "Maya", "secret", { onSync, onEdit, onUsers }));
+  expect(last().url).toContain("sync=1");
+  act(() => {
+    last().message({ type: "USER_UPDATE", users: [], limit: 3 });
+    last().message({ type: "EDIT", update: "early", sender: "Arjun" });
+    result.current.sendEdit("early");
+  });
+  expect(result.current.status).toBe("connecting");
+  expect(onUsers).toHaveBeenCalledTimes(1);
+  expect(onEdit).not.toHaveBeenCalled();
+  expect(last().sent).toEqual([]);
+  act(() => last().message(SYNC));
+  expect(result.current.status).toBe("connected");
+  expect(onSync).toHaveBeenCalledWith("d", "AAA=", false);
+});
+
 test("passes on who sent a change", () => {
-  const onCode = jest.fn();
-  open({ onCode });
-  act(() => last().message({ type: "CODE_UPDATE", code: "a", sender: "Arjun" }));
-  expect(onCode).toHaveBeenCalledWith("a", "Arjun");
+  const onEdit = jest.fn();
+  open({ onEdit });
+  act(() => last().message({ type: "EDIT", update: "abc", sender: "Arjun" }));
+  expect(onEdit).toHaveBeenCalledWith("abc", "Arjun");
+});
+
+test("numbers its changes with the last text it got", () => {
+  const { result } = open();
+  act(() => result.current.sendEdit("a"));
+  act(() => last().message({ ...SYNC, sync: 2, reset: true }));
+  act(() => result.current.sendEdit("b"));
+  expect(last().sent.slice(1)).toEqual([{ type: "EDIT", sync: 1, update: "a" }, { type: "EDIT", sync: 2, update: "b" }]);
+  act(() => result.current.reconnect());
+  act(() => result.current.sendEdit("too early"));
+  expect(last().sent).toEqual([]);
 });
 
 test("comes back by itself after a dropped connection, with the key", () => {
@@ -66,7 +96,7 @@ test("comes back by itself after a dropped connection, with the key", () => {
   expect(FakeSocket.all).toHaveLength(2);
   act(() => {
     last().onopen?.();
-    last().message({ type: "USER_UPDATE", users: [] });
+    last().message(SYNC);
   });
   expect(last().sent[0]).toEqual({ type: "JOIN", key: "secret" });
   expect(result.current.status).toBe("connected");
@@ -106,16 +136,16 @@ test("an old socket cannot disturb the new one", () => {
   const { result } = open();
   const old = last();
   act(() => result.current.reconnect());
-  act(() => last().message({ type: "USER_UPDATE", users: [] }));
+  act(() => last().message(SYNC));
   act(() => old.fail());
   expect(result.current.status).toBe("connected");
 });
 
 test("says goodbye after the last edit when leaving", () => {
   const { result, unmount } = open();
-  act(() => result.current.sendCode("last words"));
+  act(() => result.current.sendEdit("last words"));
   unmount();
-  expect(last().sent.slice(-2)).toEqual([{ type: "CODE_UPDATE", code: "last words" }, { type: "LEAVE" }]);
+  expect(last().sent.slice(-2)).toEqual([{ type: "EDIT", sync: 1, update: "last words" }, { type: "LEAVE" }]);
   expect(last().readyState).toBe(3);
 });
 

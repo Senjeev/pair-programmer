@@ -1,4 +1,4 @@
-import { applyRemoteChange, findChange } from "./applyRemoteChange";
+import { applyChanges, findChange, linesOf } from "./applyRemoteChange";
 
 const patch = (before: string, after: string) => {
   const c = findChange(before, after);
@@ -36,49 +36,28 @@ describe("findChange", () => {
   });
 });
 
+test("says which lines changed", () => {
+  expect(linesOf("a = 1\nb = 20\n", [{ start: 11, end: 11, text: "0" }])).toEqual([2, 2]);
+  // Before: "a\nb\nc\nd". Two places at once.
+  expect(linesOf("aa\nb\nc\ndd", [{ start: 1, end: 1, text: "a" }, { start: 7, end: 7, text: "d" }])).toEqual([1, 4]);
+  expect(linesOf("x\ny\na\nbb", [{ start: 0, end: 0, text: "x\ny\n" }, { start: 3, end: 3, text: "b" }])).toEqual([1, 4]);
+});
+
 // Positions are plain offsets here. Real cursor behaviour is checked in a browser.
-const fakeEditor = (initial: string, eol = "\n") => {
-  let value = initial;
-  const pushEditOperations = jest.fn((_before: any, edits: any[]) => {
-    const { range, text } = edits[0];
-    value = value.slice(0, range.startLineNumber) + text.replace(/\r?\n/g, eol) + value.slice(range.endLineNumber);
-  });
-  const model = {
-    getValue: () => value,
-    getEOL: () => eol,
-    getPositionAt: (o: number) => ({ lineNumber: o, column: 1 }),
-    pushStackElement: jest.fn(),
-    pushEditOperations,
+test("changes several places at once and puts back a cursor that sat at the insert", () => {
+  const applyEdits = jest.fn();
+  const place = (n: number) => ({ startLineNumber: n, startColumn: 2, endLineNumber: n, endColumn: 2 });
+  let selections = [place(5), place(9)];
+  const editor = {
+    getModel: () => ({ getPositionAt: (o: number) => ({ lineNumber: o, column: 2 }), applyEdits }),
+    getSelections: () => selections,
+    setSelections: jest.fn(),
   };
-  return { editor: { getModel: () => model, getSelections: () => null }, pushEditOperations };
-};
+  applyEdits.mockImplementation(() => { selections = [place(6), place(10)]; });
+  applyChanges(editor, [{ start: 5, end: 5, text: "x" }]);
+  expect(editor.setSelections).toHaveBeenCalledWith([place(5), place(10)]);
 
-describe("applyRemoteChange", () => {
-  test("edits only what changed and says which lines", () => {
-    const { editor, pushEditOperations } = fakeEditor("a = 1\nb = 2\n");
-    expect(applyRemoteChange(editor, "a = 1\nb = 20\n")).toEqual({ text: "a = 1\nb = 20\n", lines: [2, 2] });
-    expect(pushEditOperations).toHaveBeenCalledTimes(1);
-    expect(pushEditOperations.mock.calls[0][1][0].text).toBe("0");
-  });
-
-  test("does nothing when the text is the same", () => {
-    const { editor, pushEditOperations } = fakeEditor("a\n");
-    expect(applyRemoteChange(editor, "a\n")).toEqual({ text: "a\n", lines: null });
-    expect(pushEditOperations).not.toHaveBeenCalled();
-  });
-
-  test("line endings alone are not a change", () => {
-    const { editor, pushEditOperations } = fakeEditor("a\nb\n");
-    expect(applyRemoteChange(editor, "a\r\nb\r\n")).toEqual({ text: "a\nb\n", lines: null });
-    expect(pushEditOperations).not.toHaveBeenCalled();
-
-    const windows = fakeEditor("a\r\nb", "\r\n");
-    expect(applyRemoteChange(windows.editor, "a\nbc")).toEqual({ text: "a\r\nbc", lines: [2, 2] });
-    expect(windows.pushEditOperations.mock.calls[0][1][0].text).toBe("c");
-  });
-
-  test("no editor yet", () => {
-    expect(applyRemoteChange(null, "a")).toBeNull();
-    expect(applyRemoteChange({ getModel: () => null }, "a")).toBeNull();
-  });
+  applyChanges(editor, [{ start: 1, end: 2, text: "" }, { start: 4, end: 4, text: "y" }]);
+  expect(applyEdits.mock.calls[1][0].map((e: any) => [e.range.startLineNumber, e.range.endLineNumber, e.text])).toEqual([[1, 2, ""], [4, 4, "y"]]);
+  expect(editor.setSelections).toHaveBeenCalledTimes(1);
 });
