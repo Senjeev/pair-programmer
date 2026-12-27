@@ -13,7 +13,7 @@ interface EditorState {
 }
 
 const initialState: EditorState = {
-  code: "# Start coding...",
+  code: "",
   username: null,
   roomId: null,
   roomKey: null,
@@ -58,7 +58,7 @@ const editorSlice = createSlice({
       state.roomLimit = action.payload;
     },
     resetAll(state) {
-      state.code = "# Start coding...";
+      state.code = "";
       state.username = null;
       state.roomId = null;
       state.roomKey = null;

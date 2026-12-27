@@ -106,7 +106,7 @@ backend/
    - Stores the SHA-256 hash of each room's key in a second table, `room_keys`. The key itself is never stored.
 * WebSocket
     - Tracks active connections.
-    - Broadcasts code updates across users in a room.
+    - Merges everyone's edits and passes them on to the others in the room.
     - Manages typing indicators and user presence.
 ### 3.1. WebSocket ↔ DB Sync Logic
 
@@ -152,7 +152,7 @@ This ensures:
 * `GET /rooms/{room_id}` → Join room, mark users online.
 * `PATCH /rooms/{room_id}/limit` → Adjust room limits dynamically.
 * `POST /rooms/save` → Save code to DB.
-* `WS /ws/{room_id}/{username}` → Live editing. The first message is `{"type":"JOIN","key":"<key>"}`; the server then sends the current code.
+* `WS /ws/{room_id}/{username}` → Live editing. The first message is `{"type":"JOIN","key":"<key>"}`; the server then sends the current code. The website adds `?refusals=1&sync=1`: it wants the reason when it is refused, and exchanges only edits (see 1.8).
 
 Join, limit and save take the room key in the `X-Room-Key` header. A wrong or missing key gets the same answer as a room that does not exist: HTTP 404, or WebSocket close code 4404.
 
@@ -166,9 +166,12 @@ Rooms created before keys were added have none. They stay unprotected and open b
 * Centralizes user and room-related logic (e.g., user joining room ,marking offline, sending user list , broadcast typing,code,remove dead socketsd).
 * Promotes separation of concerns: WebSocket endpoint only handles communication, while services and managers handle DB operations and business logic.
 
-### 1.8. Last Write Win
-* The application implements a "Last Write Wins" approach for code synchronization.
-* When the server receives a code update via WebSocket, it broadcasts that specific state to all other users immediately. The latest message received by the server is treated as the "truth" and overwrites the previous state.
+### 1.8. Typing at the Same Time
+* Each open room has one shared text ([Yjs](https://github.com/yjs/yjs) in the browser, `pycrdt` on the server). Pages send only what changed. The edits give the same text in whatever order they arrive, so nobody overwrites anyone.
+* The server sends the whole text as `SYNC` on entering and after a dropped connection. Until then the editor is read-only. Edits travel as `EDIT`.
+* Undo takes back only your own edits.
+* The database stores plain text. After a server restart the shared text is made anew from it.
+* Pages that connect without `sync=1` (opened before this was added) still send the whole text, and can still overwrite others until they are reloaded.
 
 ## 6. Endpoints
 
@@ -199,10 +202,10 @@ Rooms created before keys were added have none. They stay unprotected and open b
 
 | Area | Current Behaviour | Limitation / Why |
 | :--- | :--- | :--- |
-| Real-Time Sync | WebSocket broadcasts code to all users; lines light up in the colour of whoever changed them | **No live cursors:** cannot see exact cursor positions of other users |
+| Real-Time Sync | Edits from everyone are merged; lines light up in the colour of whoever changed them | **No live cursors:** cannot see exact cursor positions of other users |
 | Persistence | Two tables: room code and users, and key hashes | **Scalability issue:** difficult to track data if multiple customers/rooms grow; no table-level separation |
 | Code History | Only the latest code is saved, every 5 seconds and when someone leaves | **No detailed log/history:** cannot track edits per user or recover intermediate changes |
-| Frontend Metadata | Whole code is saved per update | **Last write wins:** if two people type at the same moment, one change can be lost |
+| Same Spot | Text typed by two people in the very same place is kept, one after the other | **No locking:** the result may need tidying up by hand |
 | Authentication | Username passed via URL | **No login/JWT/Auth:** a room needs its invite link, but names can still be faked |
 | Scaling | Single-instance in-memory manager | **Cannot horizontally scale:** needs Redis or similar for multi-instance support |
 | Autocomplete | Regex-based word suggestions | **Not AI-powered:** lacks context-aware suggestions |
@@ -236,12 +239,6 @@ Rooms created before keys were added have none. They stay unprotected and open b
 ### 4. Advanced Autocomplete
 * Replace current API with context-aware, **AI-driven suggestions**.
 * Supports multiple programming languages and smart code snippets.
-
-### 5.Advanced Conflict Resolution (CRDT/OT):
-
-*  "Last Write Wins" can overwrite concurrent edits if two users type in the exact same millisecond window.
-*  Implement Conflict-free Replicated Data Types (CRDTs) using libraries like Yjs or Automerge.
-*  Allows true Google Docs-style simultaneous editing where changes merge automatically character-by-character without data loss.
 
 ## 9. Frontend Features
 
