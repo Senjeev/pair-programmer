@@ -5,7 +5,17 @@ import { store } from "./store/store";
 import { resetAll } from "./store/editorSlice";
 
 // The room needs a real browser. These tests stop at its door.
-jest.mock("./room/Workspace", () => ({ Workspace: () => <p>inside the room</p> }));
+// It is a file of its own, which can fail to load.
+let mockGone = false;
+let mockTries = 0;
+jest.mock("./room/Workspace", () => ({
+  __esModule: true,
+  get Workspace() {
+    mockTries++;
+    if (mockGone) throw new Error("no such file");
+    return () => <p>inside the room</p>;
+  },
+}));
 
 const KEY = "Vq3xT8_secret-key";
 const LINK = `https://example.test/rooms/abc123#key=${KEY}`;
@@ -23,10 +33,41 @@ beforeEach(() => {
   window.scrollTo = jest.fn() as any;
   fetchMock.mockReset();
   (window as any).fetch = fetchMock;
+  mockGone = false;
+  mockTries = 0;
 });
 afterEach(() => {
   cleanup();
   act(() => { store.dispatch(resetAll()); });
+});
+
+// These two come first: once the room's file is there, it stays.
+test("the room's file is gone: says so and keeps the address", async () => {
+  mockGone = true;
+  fetchMock.mockResolvedValue(answer(200, { roomId: "abc123", key: KEY }));
+  open("/start");
+  type("Your name", "Maya");
+  press("Create room");
+  await screen.findByText("The room couldn’t be opened");
+  expect(screen.getByRole("button", { name: "Reload the page" })).toBeInTheDocument();
+  expect(window.location.pathname + window.location.hash).toBe(`/rooms/abc123#key=${KEY}`);
+  expect(document.title).not.toContain(KEY);
+});
+
+test("the room's file is fetched early, but not for the landing page, and tried again", async () => {
+  mockGone = true;
+  open("/");
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(mockTries).toBe(0);
+  cleanup();
+
+  fetchMock.mockResolvedValue(answer(200, { roomId: "abc123", key: KEY }));
+  open("/start");
+  await waitFor(() => expect(mockTries).toBe(1));
+  mockGone = false;
+  type("Your name", "Maya");
+  press("Create room");
+  await screen.findByText("inside the room");
 });
 
 test("creating a room asks for name and seats once and opens it", async () => {
